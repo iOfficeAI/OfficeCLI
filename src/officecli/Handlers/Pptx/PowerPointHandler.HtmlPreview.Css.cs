@@ -2823,7 +2823,7 @@ public partial class PowerPointHandler
             "flowChartDelay" => "border-radius:0 50% 50% 0",
             "flowChartDisplay" => "clip-path:polygon(0 50%,15% 0,85% 0,100% 50%,85% 100%,15% 100%)",
             "flowChartPunchedCard" => "clip-path:polygon(15% 0,100% 0,100% 100%,0 100%,0 15%)",
-            "flowChartPunchedTape" => "",
+            "flowChartPunchedTape" => $"clip-path:polygon({string.Join(",", PunchedTapeOutline(100, 100).Select(point => FormattableString.Invariant($"{point.X:0.##}% {point.Y:0.##}%")))})",
             "flowChartOnlineStorage" => "border-radius:50% 0 0 50%",
             "flowChartOfflineStorage" => "clip-path:polygon(0 0,100% 0,50% 100%)",
             "flowChartMagneticDisk" => "border-radius:50%/20%",
