@@ -215,7 +215,7 @@ public partial class PowerPointHandler
             RenderInheritedShapesSvg(sb, defs, ref defId, masterPart.SlideMaster?.CommonSlideData?.ShapeTree,
                 masterPart, slidePlaceholders, themeColors);
 
-        if (layoutPart != null)
+        if (layoutPart != null && SlideComposition.ShowLayoutShapes(slidePart))
             RenderInheritedShapesSvg(sb, defs, ref defId, layoutPart.SlideLayout?.CommonSlideData?.ShapeTree,
                 layoutPart, slidePlaceholders, themeColors);
     }

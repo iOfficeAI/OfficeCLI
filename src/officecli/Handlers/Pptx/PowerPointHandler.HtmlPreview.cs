@@ -786,14 +786,14 @@ public partial class PowerPointHandler
         var layoutPart = slidePart.SlideLayoutPart;
         var masterPart = layoutPart?.SlideMasterPart;
 
-        // R12-2: <p:sld showMasterSp="0"> suppresses master-level decoration.
-        // The flag only governs the master's own shapes — layout placeholders
-        // still render.
+        // R12-2: <p:sld showMasterSp="0"> drops what the slide inherits — the
+        // layout's shapes and, through the layout, the master's. A layout's
+        // own showMasterSp="0" drops only the master's (see SlideComposition).
         var showMasterSp = SlideComposition.ShowMasterShapes(slidePart);
         if (masterPart != null && showMasterSp)
             RenderInheritedShapes(sb, masterPart.SlideMaster?.CommonSlideData?.ShapeTree, masterPart, slidePlaceholders, themeColors, slideNum);
 
-        if (layoutPart != null)
+        if (layoutPart != null && SlideComposition.ShowLayoutShapes(slidePart))
             RenderInheritedShapes(sb, layoutPart.SlideLayout?.CommonSlideData?.ShapeTree, layoutPart, slidePlaceholders, themeColors, slideNum);
     }
 

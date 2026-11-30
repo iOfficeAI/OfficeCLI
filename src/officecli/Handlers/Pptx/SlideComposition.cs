@@ -67,18 +67,30 @@ internal static class SlideComposition
     }
 
     /// <summary>
-    /// Whether the master's own shapes show on this slide. <c>showMasterSp</c>
-    /// on the slide wins, else the layout's, else shown. A layout authored with
-    /// <c>showMasterSp="0"</c> hides the master decoration on every slide that
-    /// uses it; the master's placeholders and the layout's shapes are unaffected.
+    /// Whether the master's own shapes show on this slide. They show only when
+    /// neither the slide nor its layout sets <c>showMasterSp="0"</c>: a layout
+    /// that hides the master's shapes hides them on every slide that uses it,
+    /// and a slide's own <c>showMasterSp="1"</c> does not bring them back —
+    /// the slide's flag governs what the slide takes from its layout, and the
+    /// layout has already dropped them.
     /// </summary>
     public static bool ShowMasterShapes(SlidePart slidePart)
     {
-        var slideFlag = slidePart.Slide?.ShowMasterShapes;
-        if (slideFlag?.HasValue == true) return slideFlag.Value;
+        if (!ShowLayoutShapes(slidePart)) return false;
         var layoutFlag = slidePart.SlideLayoutPart?.SlideLayout?.ShowMasterShapes;
-        if (layoutFlag?.HasValue == true) return layoutFlag.Value;
-        return true;
+        return layoutFlag?.HasValue != true || layoutFlag.Value;
+    }
+
+    /// <summary>
+    /// Whether the layout's own shapes show on this slide. A slide's
+    /// <c>showMasterSp="0"</c> ("hide background graphics") drops the layout's
+    /// shapes together with the master's; the layout's own flag only concerns
+    /// the master.
+    /// </summary>
+    public static bool ShowLayoutShapes(SlidePart slidePart)
+    {
+        var slideFlag = slidePart.Slide?.ShowMasterShapes;
+        return slideFlag?.HasValue != true || slideFlag.Value;
     }
 
     // ==================== Header/Footer Gates ====================
