@@ -115,7 +115,9 @@ public partial class PowerPointHandler
         // pipeline, which already draws zero-dimension lines with the correct
         // color/width/dash (DashTypeToSvgDasharray). Only when the shape has no
         // text — a text-bearing collapsed shape is unusual; keep the div path.
-        if ((cx == 0 || cy == 0)
+        // "Collapses" includes an extent under half a point (exporters write
+        // cy="1"): RenderConnector applies the same threshold.
+        if ((cx < 6350 || cy < 6350)
             && shape.ShapeProperties?.GetFirstChild<Drawing.Outline>() != null
             && string.IsNullOrWhiteSpace(GetShapeText(shape)))
         {
@@ -623,7 +625,19 @@ public partial class PowerPointHandler
                 var dashArr = DashTypeToSvgDasharray(dt, bw);
                 var dashAttr = !string.IsNullOrEmpty(dashArr) ? $" stroke-dasharray=\"{dashArr}\"" : "";
                 var linecap = CapToSvgLinecap(cap);
-                sb.Append($"<path d=\"{custGeomSvgStrokeD}\" fill=\"none\" stroke=\"{CssSanitizeColor(bc)}\" stroke-width=\"{bw:0.##}pt\" vector-effect=\"non-scaling-stroke\" stroke-linecap=\"{linecap}\" stroke-linejoin=\"{join}\"{dashAttr}/>");
+                // Line ends on an open path (PowerPoint draws none on a closed
+                // one). The viewBox is in path units, so the marker is sized in
+                // them: one stroke width = bw points scaled from the shape's
+                // box to the path's.
+                var endAttrs = "";
+                if (!custGeomSvgStrokeD.Contains('Z') && cx > 0)
+                {
+                    var strokeUnits = bw * EmuConverter.EmuPerPoint * custGeomSvgW / cx;
+                    var (mdefs, ms, me) = BuildLineEndMarkers(outline, CssSanitizeColor(bc), strokeUnits, userSpace: true);
+                    sb.Append(mdefs);
+                    endAttrs = ms + me;
+                }
+                sb.Append($"<path d=\"{custGeomSvgStrokeD}\" fill=\"none\" stroke=\"{CssSanitizeColor(bc)}\" stroke-width=\"{bw:0.##}pt\" vector-effect=\"non-scaling-stroke\" stroke-linecap=\"{linecap}\" stroke-linejoin=\"{join}\"{dashAttr}{endAttrs}/>");
             }
             sb.Append("</svg>");
         }
@@ -1888,14 +1902,19 @@ public partial class PowerPointHandler
         // For horizontal lines (cy=0), the container needs height for stroke width
         // For vertical lines (cx=0), the container needs width for stroke width
         var minDimEmu = (long)(lineWidth * EmuConverter.EmuPerPoint + 12700); // lineWidth + 1pt padding
-        var renderCx = Math.Max(cx, cx == 0 ? minDimEmu : 1);
-        var renderCy = Math.Max(cy, cy == 0 ? minDimEmu : 1);
+        // An extent too small to see (under half a point) is a straight line
+        // just as 0 is: exporters write cy="1" for a horizontal line, and a
+        // container that small rounds to 0pt and draws nothing.
+        const long flatExtentEmu = 6350;
+        bool flatX = cx < flatExtentEmu, flatY = cy < flatExtentEmu;
+        var renderCx = flatX ? minDimEmu : cx;
+        var renderCy = flatY ? minDimEmu : cy;
         var widthPt = Units.EmuToPt(renderCx);
         var heightPt = Units.EmuToPt(renderCy);
 
         // Adjust y position upward by half the added height for zero-height lines
-        var renderY = cy == 0 ? y - minDimEmu / 2 : y;
-        var renderX = cx == 0 ? x - minDimEmu / 2 : x;
+        var renderY = flatY ? y - minDimEmu / 2 : y;
+        var renderX = flatX ? x - minDimEmu / 2 : x;
 
         var x1 = flipH ? "100%" : "0";
         var y1 = flipV ? "100%" : "0";
@@ -1904,14 +1923,14 @@ public partial class PowerPointHandler
 
         // For straight lines (one dimension is 0), draw from center
         string svgY1, svgY2, svgX1, svgX2;
-        if (cy == 0)
+        if (flatY)
         {
             // Horizontal line: draw at vertical center
             svgX1 = flipH ? "100%" : "0";
             svgX2 = flipH ? "0" : "100%";
             svgY1 = svgY2 = "50%";
         }
-        else if (cx == 0)
+        else if (flatX)
         {
             // Vertical line: draw at horizontal center
             svgX1 = svgX2 = "50%";
@@ -1966,74 +1985,10 @@ public partial class PowerPointHandler
         }
 
         // Arrow markers
-        var headEnd = outline?.GetFirstChild<Drawing.HeadEnd>();
-        var tailEnd = outline?.GetFirstChild<Drawing.TailEnd>();
-        var hasHead = headEnd?.Type?.HasValue == true && headEnd.Type.InnerText != "none";
-        var hasTail = tailEnd?.Type?.HasValue == true && tailEnd.Type.InnerText != "none";
-        var markerDefs = "";
-        var markerStartAttr = "";
-        var markerEndAttr = "";
+        var hasHead = outline?.GetFirstChild<Drawing.HeadEnd>() is { } he0 && he0.Type?.HasValue == true && he0.Type.InnerText != "none";
+        var hasTail = outline?.GetFirstChild<Drawing.TailEnd>() is { } te0 && te0.Type?.HasValue == true && te0.Type.InnerText != "none";
         var safeColor = CssSanitizeColor(lineColor);
-
-        if (hasHead || hasTail)
-        {
-            // R37-A: marker dimensions are in strokeWidth units (SVG default
-            // markerUnits="strokeWidth"), so the rendered arrowhead size is
-            // markerWidth × strokeWidth. The base must therefore be a SMALL CONSTANT
-            // (NOT multiplied by lineWidth) — otherwise the effective size grows as
-            // O(lineWidth²). A "med" triangle in PowerPoint is ~3-4.5× the stroke width,
-            // so base ≈ 4 gives the right proportion and scales LINEARLY with the line.
-            var baseArrowSize = 4.0;
-            // R4-5: scale the marker by the head/tail @w / @len size enum
-            // (sm/med/lg) so a large arrowhead renders visibly bigger than the
-            // default; previously arrowSize was uniform and ignored @w/@len.
-            // ST_LineEndWidth/Length default is "med" → ×1.0.
-            static double TokenScale(string? s) => s switch { "sm" => 0.6, "lg" => 1.6, _ => 1.0 };
-            // @w (ST_LineEndWidth) = arrowhead width PERPENDICULAR to the line;
-            // @len (ST_LineEndLength) = arrowhead length ALONG the line. They are
-            // independent — a "w=lg len=sm" head is wide but short. Return both
-            // scales so the marker can be a rectangle, not a Math.Max square.
-            static (double lenScale, double wScale) ArrowSizeScales(OpenXmlElement? end)
-            {
-                if (end == null) return (1.0, 1.0);
-                var attrs = end.GetAttributes();
-                var w = attrs.FirstOrDefault(a => a.LocalName == "w").Value;
-                var l = attrs.FirstOrDefault(a => a.LocalName == "len").Value;
-                return (TokenScale(l), TokenScale(w));
-            }
-            var (headLenScale, headWScale) = ArrowSizeScales(headEnd);
-            var (tailLenScale, tailWScale) = ArrowSizeScales(tailEnd);
-            var headLen = baseArrowSize * headLenScale;
-            var headW = baseArrowSize * headWScale;
-            var tailLen = baseArrowSize * tailLenScale;
-            var tailW = baseArrowSize * tailWScale;
-            var defs = new StringBuilder();
-            defs.Append("<defs>");
-            // BUG1(marker-id-collision): marker ids are document-global in HTML even when each
-            // marker sits in its own <svg>. A fixed id ("ah"/"at") makes every line's
-            // marker-end="url(#at)" resolve to the FIRST line's marker, so all arrowheads
-            // inherit the first line's color. Use a per-render counter to make each marker id
-            // unique so each line references its own correctly-colored marker.
-            var markerSeq = _markerCounter++;
-            // BUG2(marker-shape): emit the correct geometry per head/tail type (triangle,
-            // diamond/rhombus, oval/circle, stealth/notched) instead of always a triangle.
-            // For marker-start we use orient="auto-start-reverse" so SVG flips the right-pointing
-            // geometry to point outward (leftward) at the line's start.
-            if (hasHead)
-            {
-                var hid = $"ah{markerSeq}";
-                defs.Append($"<marker id=\"{hid}\" markerWidth=\"{headLen:0.#}\" markerHeight=\"{headW:0.#}\" refX=\"{headLen:0.#}\" refY=\"{headW / 2:0.#}\" orient=\"auto-start-reverse\">{ArrowMarkerGeometry(headEnd!.Type!.InnerText ?? "triangle", headLen, headW, safeColor)}</marker>");
-                markerStartAttr = $" marker-start=\"url(#{hid})\"";
-            }
-            if (hasTail)
-            {
-                var tid = $"at{markerSeq}";
-                defs.Append($"<marker id=\"{tid}\" markerWidth=\"{tailLen:0.#}\" markerHeight=\"{tailW:0.#}\" refX=\"{tailLen:0.#}\" refY=\"{tailW / 2:0.#}\" orient=\"auto\">{ArrowMarkerGeometry(tailEnd!.Type!.InnerText ?? "triangle", tailLen, tailW, safeColor)}</marker>");
-                markerEndAttr = $" marker-end=\"url(#{tid})\"";
-            }
-            defs.Append("</defs>");
-            markerDefs = defs.ToString();
-        }
+        var (markerDefs, markerStartAttr, markerEndAttr) = BuildLineEndMarkers(outline, safeColor, 1.0, userSpace: false);
 
         // Branch on preset geometry: straightConnectorN -> line; bentConnectorN -> polyline;
         // curvedConnectorN -> cubic bezier path. Falls back to straight line for unknown presets.
@@ -2687,6 +2642,84 @@ public partial class PowerPointHandler
     // Per-render counter ensuring each line's arrowhead marker gets a globally-unique
     // HTML id (markers share the document id-space across separate <svg> elements).
     private static int _markerCounter;
+
+    /// <summary>
+    /// The SVG markers for an outline's head/tail line ends: the &lt;defs&gt;
+    /// block plus the marker-start / marker-end attributes for the stroked
+    /// element. Empty strings when the outline has no line end.
+    /// <paramref name="unit"/> scales the marker box: 1 with
+    /// <paramref name="userSpace"/> false sizes it in stroke widths (the SVG
+    /// default); with <paramref name="userSpace"/> true it is the stroke width
+    /// expressed in the SVG's own user units, for a viewBox whose units are not
+    /// CSS points.
+    /// </summary>
+    private static (string Defs, string StartAttr, string EndAttr) BuildLineEndMarkers(
+        Drawing.Outline? outline, string safeColor, double unit, bool userSpace)
+    {
+        var headEnd = outline?.GetFirstChild<Drawing.HeadEnd>();
+        var tailEnd = outline?.GetFirstChild<Drawing.TailEnd>();
+        var hasHead = headEnd?.Type?.HasValue == true && headEnd.Type.InnerText != "none";
+        var hasTail = tailEnd?.Type?.HasValue == true && tailEnd.Type.InnerText != "none";
+        if (!hasHead && !hasTail) return ("", "", "");
+
+        // R37-A: marker dimensions are in strokeWidth units (SVG default
+        // markerUnits="strokeWidth"), so the rendered arrowhead size is
+        // markerWidth × strokeWidth. The base must therefore be a SMALL CONSTANT
+        // (NOT multiplied by lineWidth) — otherwise the effective size grows as
+        // O(lineWidth²). A "med" triangle in PowerPoint is ~3-4.5× the stroke width,
+        // so base ≈ 4 gives the right proportion and scales LINEARLY with the line.
+        var baseArrowSize = 4.0 * unit;
+        // R4-5: scale the marker by the head/tail @w / @len size enum
+        // (sm/med/lg) so a large arrowhead renders visibly bigger than the
+        // default. ST_LineEndWidth/Length default is "med" → ×1.0.
+        static double TokenScale(string? s) => s switch { "sm" => 0.6, "lg" => 1.6, _ => 1.0 };
+        // @w (ST_LineEndWidth) = arrowhead width PERPENDICULAR to the line;
+        // @len (ST_LineEndLength) = arrowhead length ALONG the line. They are
+        // independent — a "w=lg len=sm" head is wide but short.
+        static (double lenScale, double wScale) ArrowSizeScales(OpenXmlElement? end)
+        {
+            if (end == null) return (1.0, 1.0);
+            var attrs = end.GetAttributes();
+            var w = attrs.FirstOrDefault(a => a.LocalName == "w").Value;
+            var l = attrs.FirstOrDefault(a => a.LocalName == "len").Value;
+            return (TokenScale(l), TokenScale(w));
+        }
+        var (headLenScale, headWScale) = ArrowSizeScales(headEnd);
+        var (tailLenScale, tailWScale) = ArrowSizeScales(tailEnd);
+        var headLen = baseArrowSize * headLenScale;
+        var headW = baseArrowSize * headWScale;
+        var tailLen = baseArrowSize * tailLenScale;
+        var tailW = baseArrowSize * tailWScale;
+        var units = userSpace ? " markerUnits=\"userSpaceOnUse\"" : "";
+        var startAttr = "";
+        var endAttr = "";
+        var defs = new StringBuilder();
+        defs.Append("<defs>");
+        // BUG1(marker-id-collision): marker ids are document-global in HTML even when each
+        // marker sits in its own <svg>. A fixed id ("ah"/"at") makes every line's
+        // marker-end="url(#at)" resolve to the FIRST line's marker, so all arrowheads
+        // inherit the first line's color. Use a per-render counter to make each marker id
+        // unique so each line references its own correctly-colored marker.
+        var markerSeq = _markerCounter++;
+        // BUG2(marker-shape): emit the correct geometry per head/tail type (triangle,
+        // diamond/rhombus, oval/circle, stealth/notched) instead of always a triangle.
+        // For marker-start we use orient="auto-start-reverse" so SVG flips the right-pointing
+        // geometry to point outward (leftward) at the line's start.
+        if (hasHead)
+        {
+            var hid = $"ah{markerSeq}";
+            defs.Append($"<marker id=\"{hid}\"{units} markerWidth=\"{headLen:0.#}\" markerHeight=\"{headW:0.#}\" refX=\"{headLen:0.#}\" refY=\"{headW / 2:0.#}\" orient=\"auto-start-reverse\">{ArrowMarkerGeometry(headEnd!.Type!.InnerText ?? "triangle", headLen, headW, safeColor)}</marker>");
+            startAttr = $" marker-start=\"url(#{hid})\"";
+        }
+        if (hasTail)
+        {
+            var tid = $"at{markerSeq}";
+            defs.Append($"<marker id=\"{tid}\"{units} markerWidth=\"{tailLen:0.#}\" markerHeight=\"{tailW:0.#}\" refX=\"{tailLen:0.#}\" refY=\"{tailW / 2:0.#}\" orient=\"auto\">{ArrowMarkerGeometry(tailEnd!.Type!.InnerText ?? "triangle", tailLen, tailW, safeColor)}</marker>");
+            endAttr = $" marker-end=\"url(#{tid})\"";
+        }
+        defs.Append("</defs>");
+        return (defs.ToString(), startAttr, endAttr);
+    }
 
     // Build the SVG geometry for an arrowhead marker of the given OOXML end type.
     // Coordinate space: 0..len along the line (x), 0..width perpendicular (y); line
