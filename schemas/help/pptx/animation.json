@@ -129,8 +129,8 @@
       "aliases": ["bySeries", "byCategory", "bySeriesEl", "byCategoryEl"],
       "add": true, "set": true, "get": true,
       "examples": [
-        "--prop \"effect=fade;class=entrance;chartBuild=byCategory\"",
-        "--prop \"effect=wipe;chartBuild=series;trigger=afterPrevious;duration=500\""
+        "--prop effect=fade --prop class=entrance --prop chartBuild=byCategory",
+        "--prop effect=wipe --prop chartBuild=series --prop trigger=afterPrevious --prop duration=500"
       ],
       "readback": "asWhole | series | category | seriesEl | categoryEl",
       "enforcement": "report"
