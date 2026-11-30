@@ -157,35 +157,35 @@
     "fromSide": {
       "type": "enum",
       "values": ["top", "bottom", "left", "right", "center"],
-      "description": "which edge of the 'from' shape the line leaves. Omitted (default) = auto-pick the edge facing the 'to' shape (right↔left for a same-row layout, bottom↔top for stacked) so the line spans the gap instead of crossing both boxes. 'center' pins the endpoint to the shape center (line enters the box), reproducing the legacy center-to-center look on demand. Drives the drawn geometry (offset/extent); the endpoint still follows the shape when it moves, but re-anchors to the auto edge (sides are not persisted).",
+      "description": "which edge of the 'from' shape the line leaves. Omitted (default) = auto-pick the edge facing the 'to' shape (right↔left for a same-row layout, bottom↔top for stacked) so the line spans the gap instead of crossing both boxes. On add, needs 'from' in the same call. 'center' pins the endpoint to the shape center (line enters the box), reproducing the legacy center-to-center look on demand. Drives the drawn geometry (offset/extent); the endpoint still follows the shape when it moves, but re-anchors to the auto edge (sides are not persisted).",
       "add": true, "set": true, "get": false,
       "aliases": ["fromside", "startSide", "startside"],
-      "examples": ["--prop fromSide=right", "--prop fromSide=bottom", "--prop fromSide=center"],
+      "examples": ["--prop from=/slide[1]/shape[1] --prop fromSide=right", "--prop from=/slide[1]/shape[1] --prop fromSide=bottom", "--prop from=/slide[1]/shape[1] --prop fromSide=center"],
       "enforcement": "report"
     },
     "toSide": {
       "type": "enum",
       "values": ["top", "bottom", "left", "right", "center"],
-      "description": "which edge of the 'to' shape the line enters. See fromSide; default auto-picks the edge facing the 'from' shape.",
+      "description": "which edge of the 'to' shape the line enters. See fromSide; default auto-picks the edge facing the 'from' shape. On add, needs 'to' in the same call.",
       "add": true, "set": true, "get": false,
       "aliases": ["toside", "endSide", "endside"],
-      "examples": ["--prop toSide=left", "--prop toSide=top"],
+      "examples": ["--prop to=/slide[1]/shape[2] --prop toSide=left", "--prop to=/slide[1]/shape[2] --prop toSide=top"],
       "enforcement": "report"
     },
     "fromIdx": {
       "type": "number",
-      "description": "low-level connection-site index on the 'from' shape (writes <a:stCxn idx>). Prefer fromSide unless you know the preset's cxnLst ordering. 0-based; defaults to 0.",
+      "description": "low-level connection-site index on the 'from' shape (writes <a:stCxn idx>). Prefer fromSide unless you know the preset's cxnLst ordering. 0-based; defaults to 0. On add, needs 'from' in the same call.",
       "add": true, "set": true, "get": false,
       "aliases": ["fromidx", "startIdx", "startidx"],
-      "examples": ["--prop fromIdx=3"],
+      "examples": ["--prop from=/slide[1]/shape[1] --prop fromIdx=3"],
       "enforcement": "report"
     },
     "toIdx": {
       "type": "number",
-      "description": "low-level connection-site index on the 'to' shape (writes <a:endCxn idx>). Prefer toSide. 0-based; defaults to 0.",
+      "description": "low-level connection-site index on the 'to' shape (writes <a:endCxn idx>). Prefer toSide. 0-based; defaults to 0. On add, needs 'to' in the same call.",
       "add": true, "set": true, "get": false,
       "aliases": ["toidx", "endIdx", "endidx"],
-      "examples": ["--prop toIdx=1"],
+      "examples": ["--prop to=/slide[1]/shape[2] --prop toIdx=1"],
       "enforcement": "report"
     },
     "startShape": { "type":"number", "add":false, "set":false, "get":true, "description":"shape id of the start connection endpoint.", "readback":"integer shape id", "enforcement":"report" },
