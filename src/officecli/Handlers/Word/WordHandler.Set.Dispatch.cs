@@ -1994,7 +1994,7 @@ public partial class WordHandler
                     indFlc.FirstLineChars = ParseHelpers.SafeParseInt(value, "firstLineChars");
                     break;
                 }
-                case "leftchars" or "leftChars" or "startchars" or "startCharacters":
+                case "leftchars" or "leftChars" or "startchars" or "startcharacters":
                 {
                     var pPrLc = style.StyleParagraphProperties ?? EnsureStyleParagraphProperties(style);
                     var indLc = pPrLc.Indentation ?? (pPrLc.Indentation = new Indentation());
