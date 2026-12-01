@@ -1,10 +1,11 @@
 'use strict';
 
 // postinstall entry point. Downloads the platform binary up-front so the first
-// `officecli` call is instant. A failure here is non-fatal: the bin shim
-// (bin/officecli.js) lazily downloads on first run, so an offline/proxied
-// install still leaves a working command once connectivity returns. Set
-// OFFICECLI_SKIP_BINARY_DOWNLOAD=1 to skip the download entirely.
+// `officecli` call is instant — and does nothing at all when a per-platform
+// package already supplies the binary, which is the usual case. A failure here
+// is non-fatal: the shim (officecli.js) lazily downloads on first run, so an
+// offline/proxied install still leaves a working command once connectivity
+// returns. Set OFFICECLI_SKIP_BINARY_DOWNLOAD=1 to skip the download entirely.
 
 if (process.env.OFFICECLI_SKIP_BINARY_DOWNLOAD) {
   process.stderr.write('[officecli] OFFICECLI_SKIP_BINARY_DOWNLOAD set, skipping binary download.\n');
