@@ -359,7 +359,7 @@ public partial class ExcelHandler
         // Build conditional formatting CSS overrides (skip if no cell data)
         var cfMap = sheetData != null ? BuildConditionalFormatMap(ws, stylesheet, sheetData, _doc.WorkbookPart) : new Dictionary<string, string>();
         var dataBarMap = sheetData != null ? BuildDataBarMap(ws, sheetData) : new Dictionary<string, string>();
-        var iconSetMap = sheetData != null ? BuildIconSetMap(ws, sheetData) : new Dictionary<string, string>();
+        var iconSetMap = sheetData != null ? BuildIconSetMap(ws, sheetData, evaluator!) : new Dictionary<string, string>();
         // R12a: sparklines live in cells that often have no CellValue. Build the
         // host-cell → SVG map now; maxCol/maxRow are extended to cover those cells
         // below, after they're computed from cell data.
@@ -1490,7 +1490,7 @@ public partial class ExcelHandler
     /// <summary>
     /// Build icon set info per cell: returns HTML for the icon.
     /// </summary>
-    private Dictionary<string, string> BuildIconSetMap(Worksheet ws, SheetData sheetData)
+    private Dictionary<string, string> BuildIconSetMap(Worksheet ws, SheetData sheetData, FormulaEvaluator evaluator)
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var (cfBoundRow, cfBoundCol) = UsedBounds(sheetData);
@@ -1540,6 +1540,16 @@ public partial class ExcelHandler
                         System.Globalization.CultureInfo.InvariantCulture, out var tv);
                     if (type == ConditionalFormatValueObjectValues.Number)
                         thresholds.Add(tv);
+                    else if (type == ConditionalFormatValueObjectValues.Formula)
+                    {
+                        var value = evaluator.TryEvaluate(cfvo.Val?.Value ?? "");
+                        if (!value.HasValue || !double.IsFinite(value.Value))
+                        {
+                            break;
+                        }
+
+                        thresholds.Add(value.Value);
+                    }
                     else if (type == ConditionalFormatValueObjectValues.Percent)
                         thresholds.Add(minVal + range * tv / 100);
                     else if (type == ConditionalFormatValueObjectValues.Percentile)
@@ -1549,6 +1559,11 @@ public partial class ExcelHandler
                     }
                     else
                         thresholds.Add(minVal + range * tv / 100);
+                }
+
+                if (thresholds.Count != cfvos.Count - 1)
+                {
+                    continue;
                 }
 
                 foreach (var (cellRef, value) in cells)
