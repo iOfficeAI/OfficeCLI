@@ -2815,6 +2815,16 @@ public partial class WordHandler
             }
             switch (key.ToLowerInvariant())
             {
+                case "data":
+                    // The clone route (`add --from`) inherits a neighbour's
+                    // look but also its row count and its text, and no `set`
+                    // key could reshape either — so replacing a screenshot
+                    // table with a real one under that look cost one `set` per
+                    // cell. `data` is the same grid `add --type table` takes,
+                    // applied to the existing table: tblPr stays, the grid and
+                    // the rows are rebuilt around the new shape (issue #427).
+                    RebuildTableFromData(tbl, value);
+                    break;
                 case "style":
                 case "tablestyle":
                 case "tablestyleid":
@@ -3316,7 +3326,7 @@ public partial class WordHandler
                     }
                     if (!GenericXmlQuery.TryCreateTypedChild(tblPr, key, value))
                         unsupported.Add(unsupported.Count == 0
-                            ? $"{key} (valid table props: width, alignment, style, indent, cellspacing, layout, padding, border*, colWidths, firstRow, lastRow, firstCol, lastCol, bandedRows, bandedCols, caption, description)"
+                            ? $"{key} (valid table props: width, alignment, style, indent, cellspacing, layout, padding, border*, colWidths, firstRow, lastRow, firstCol, lastCol, bandedRows, bandedCols, caption, description, data)"
                             : key);
                     break;
             }
@@ -3327,6 +3337,151 @@ public partial class WordHandler
             affectedPara.TextId = GenerateParaId();
         SaveDoc();
         return unsupported;
+    }
+
+    /// <summary>
+    /// Reshape a table from the same `data` grid `add --type table` accepts,
+    /// in place: the table's own &lt;w:tblPr&gt; (style, borders, tblLook,
+    /// padding, caption) is left alone, and the grid and rows are rebuilt
+    /// around the new shape. Each new cell takes its formatting from the
+    /// template cell at the same position — the last existing row/column once
+    /// the new grid runs past them — so a clone made with `add --from` keeps
+    /// the neighbour's header and body look after being given its own data
+    /// (issue #427).
+    /// </summary>
+    private void RebuildTableFromData(Table tbl, string dataStr)
+    {
+        // CONSISTENCY(table-data-parse): mirrors AddTable. The inline form
+        // separates rows with ';' (so a data-URI and the inline form cannot
+        // collide), while a resolvable file/URL/data-URI is read as CSV with
+        // newline rows. Both are quote-aware: "Doe, John" is one cell.
+        var grid = OfficeCli.Core.FileSource.IsResolvable(dataStr)
+            ? OfficeCli.Core.DelimitedText.ParseGrid(OfficeCli.Core.FileSource.ResolveText(dataStr), ',', '\n')
+            : OfficeCli.Core.DelimitedText.ParseGrid(dataStr, ',', ';');
+
+        if (grid.Length == 0 || grid.All(r => r.Length == 0))
+            throw new ArgumentException(
+                "Table 'data' is empty — provide at least one cell (e.g. data=\"a,b;c,d\"), "
+                + "or use `remove` to delete the table.");
+
+        int rows = grid.Length;
+        int cols = grid.Max(r => r.Length);
+        // Mirrors AddTable's limit: w:tblGrid cannot describe more than 63.
+        if (cols > 63)
+            throw new ArgumentException(
+                $"Invalid 'data': '{(cols > 0 ? grid.First(r => r.Length == cols)[0] : "")}…' has {cols} columns. "
+                + "OOXML limits table columns to 63 (w:tblGrid max).");
+
+        // Read the templates before the old rows go: row r falls back to the
+        // last existing row once it runs past them, column c to that row's last
+        // cell. A 3x3 header+body table reshaped to 21x2 therefore keeps the
+        // header look on row 1 and the body look below it, which is the whole
+        // reason for cloning a neighbour table first.
+        var templateRows = tbl.Elements<TableRow>().ToList();
+        var oldGridCols = tbl.GetFirstChild<TableGrid>()?.Elements<GridColumn>().ToList()
+            ?? new List<GridColumn>();
+
+        // Column widths: the ones the grid already declares are kept, and a new
+        // column gets the average of the existing ones — the rule AddRow already
+        // uses when `cols=` grows a grid (WordHandler.Add.Table.cs).
+        long fallbackWidth = 2400;
+        if (oldGridCols.Count > 0)
+        {
+            var declared = oldGridCols
+                .Select(g => long.TryParse(g.Width?.Value, out var w) && w > 0 ? w : 0)
+                .Where(w => w > 0)
+                .ToList();
+            if (declared.Count > 0) fallbackWidth = (long)declared.Average();
+        }
+        var widths = new List<long>(cols);
+        for (int c = 0; c < cols; c++)
+            widths.Add(c < oldGridCols.Count
+                        && long.TryParse(oldGridCols[c].Width?.Value, out var w) && w > 0
+                ? w
+                : fallbackWidth);
+
+        // CT_Tbl order is tblPr → tblGrid → rows, so the grid is rebuilt in its
+        // own slot rather than appended; a table whose source had no <w:tblGrid>
+        // gets one immediately after tblPr.
+        var tblGrid = tbl.GetFirstChild<TableGrid>();
+        if (tblGrid == null)
+        {
+            tblGrid = new TableGrid();
+            var tblPrElement = tbl.GetFirstChild<TableProperties>();
+            if (tblPrElement != null) tblPrElement.InsertAfterSelf(tblGrid);
+            else tbl.PrependChild(tblGrid);
+        }
+        tblGrid.RemoveAllChildren<GridColumn>();
+        foreach (var width in widths)
+            tblGrid.AppendChild(new GridColumn { Width = width.ToString() });
+
+        foreach (var oldRow in templateRows)
+            oldRow.Remove();
+
+        for (int r = 0; r < rows; r++)
+        {
+            var templateRow = templateRows.Count > 0
+                ? templateRows[Math.Min(r, templateRows.Count - 1)]
+                : null;
+            var templateCells = templateRow?.Elements<TableCell>().ToList() ?? new List<TableCell>();
+
+            var row = new TableRow();
+            if (templateRow?.TableRowProperties != null)
+                row.AppendChild((TableRowProperties)templateRow.TableRowProperties.CloneNode(true));
+
+            for (int c = 0; c < cols; c++)
+            {
+                var templateCell = templateCells.Count > 0
+                    ? templateCells[Math.Min(c, templateCells.Count - 1)]
+                    : null;
+                var text = c < grid[r].Length ? grid[r][c] : "";
+                row.AppendChild(BuildReshapedCell(templateCell, text));
+            }
+            tbl.AppendChild(row);
+        }
+    }
+
+    /// <summary>
+    /// One cell of a reshaped table: the template cell's &lt;w:tcPr&gt;,
+    /// paragraph formatting and first run's character formatting, carrying
+    /// <paramref name="text"/>.
+    /// </summary>
+    private TableCell BuildReshapedCell(TableCell? template, string text)
+    {
+        var cell = new TableCell();
+
+        if (template?.TableCellProperties is { } templateProps)
+        {
+            var tcPr = (TableCellProperties)templateProps.CloneNode(true);
+            // <w:gridSpan> and <w:vMerge> describe the OLD grid: copied onto
+            // every new cell they claim columns the new grid does not have
+            // (validate rejects the mismatch), and a restart/continue pair
+            // would re-merge cells the caller just gave separate data.
+            // <w:tcW> goes for the reason AddTable never stamps one — the
+            // column width belongs to tblGrid (BUG-R6-01 / BUG-R6-06).
+            tcPr.RemoveAllChildren<GridSpan>();
+            tcPr.RemoveAllChildren<VerticalMerge>();
+            tcPr.RemoveAllChildren<TableCellWidth>();
+            cell.AppendChild(tcPr);
+        }
+
+        var templatePara = template?.Elements<Paragraph>().FirstOrDefault();
+        var para = new Paragraph();
+        AssignParaId(para);
+        if (templatePara?.ParagraphProperties is { } templateParaProps)
+            para.AppendChild((ParagraphProperties)templateParaProps.CloneNode(true));
+
+        if (!string.IsNullOrEmpty(text))
+        {
+            var run = new Run();
+            if (templatePara?.Elements<Run>().FirstOrDefault()?.RunProperties is { } templateRunProps)
+                run.AppendChild((RunProperties)templateRunProps.CloneNode(true));
+            run.AppendChild(new Text(text) { Space = SpaceProcessingModeValues.Preserve });
+            para.AppendChild(run);
+        }
+
+        cell.AppendChild(para);
+        return cell;
     }
 
     // /body/textbox[N] resolves to TextBoxContent (the <w:txbxContent> inside
