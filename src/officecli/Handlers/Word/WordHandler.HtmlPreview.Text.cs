@@ -913,7 +913,13 @@ public partial class WordHandler
             return;
         if (rProps.SpecVanish != null && (rProps.SpecVanish.Val == null || rProps.SpecVanish.Val.Value))
             return;
-        var style = GetRunInlineCss(rProps, para);
+        // Whether this run draws CJK glyphs decides where its generic fallback
+        // sits in the emitted font stack (see GetRunInlineCss): a run with CJK
+        // glyphs must reach its declared EastAsia face before any generic.
+        var runHasCjk = run.Descendants<Text>()
+            .SelectMany(t => t.Text ?? string.Empty)
+            .Any(IsCjkCodepoint);
+        var style = GetRunInlineCss(rProps, para, runHasCjk);
 
         // Phantom-underline suppression: a run whose entire visible content is
         // whitespace (e.g. a 30-space spacer carrying a Heading2 style's

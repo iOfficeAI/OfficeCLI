@@ -384,7 +384,18 @@ public partial class WordHandler
                 && !string.Equals(paraFont, ReadDocDefaults().Font, StringComparison.Ordinal))
             {
                 var fallback = GetChineseFontFallback(paraFont);
-                var generic = GenericFontFamily(paraFont);
+                // Same rule the run span below applies: the terminator's serif /
+                // sans-serif class follows the face this paragraph declares for
+                // Latin text. `paraFont` is the EastAsia face, so deriving the
+                // class from it alone gave a 楷体 paragraph `sans-serif` in a
+                // serif document.
+                var paraLatinFont = fonts?.Ascii?.Value ?? ResolveThemeFont(fonts?.AsciiTheme?.InnerText)
+                    ?? fonts?.HighAnsi?.Value ?? ResolveThemeFont(fonts?.HighAnsiTheme?.InnerText);
+                var generic = GenericFontFamily(paraLatinFont != null
+                    && !paraLatinFont.StartsWith("+", StringComparison.Ordinal)
+                    && !string.Equals(paraLatinFont, paraFont, StringComparison.Ordinal)
+                        ? paraLatinFont
+                        : paraFont);
                 parts.Add(fallback != null
                     ? $"font-family:'{CssSanitize(paraFont)}',{fallback},{generic}"
                     : $"font-family:'{CssSanitize(paraFont)}',{generic}");
@@ -1623,7 +1634,12 @@ public partial class WordHandler
         return $"line-height:{ratio:0.####}";
     }
 
-    private string GetRunInlineCss(RunProperties? rProps, Paragraph? para = null)
+    /// <param name="runHasCjk">Whether the run draws any CJK glyph. It decides
+    /// where the terminating generic family sits: a run with CJK glyphs must
+    /// reach its declared EastAsia face before any generic (see the emit site),
+    /// while a run without them keeps the generic right after the Latin face so
+    /// a missing Latin font still lands on a family that synthesizes bold.</param>
+    private string GetRunInlineCss(RunProperties? rProps, Paragraph? para = null, bool runHasCjk = false)
     {
         if (rProps == null) return "";
         var parts = new List<string>();
@@ -1668,10 +1684,6 @@ public partial class WordHandler
             && !string.Equals(font, ReadDocDefaults().Font, StringComparison.Ordinal))
         {
             var fallback = GetChineseFontFallback(font);
-            // Always append a generic family so the run still renders with the right
-            // serif/sans-serif class when neither the primary nor the CJK fallback
-            // is installed (matters in headless browsers like Playwright).
-            var generic = GenericFontFamily(font);
             // Latin slot (ascii/hAnsi). When a run carries BOTH a Latin face and a
             // distinct EastAsia face, Word renders ASCII with the Latin face and
             // CJK with the EastAsia face. The EA-priority resolution above picked
@@ -1682,30 +1694,37 @@ public partial class WordHandler
             var latinFont = isRtlRun ? null
                 : (fonts?.Ascii?.Value ?? ResolveThemeFont(fonts?.AsciiTheme?.InnerText)
                    ?? fonts?.HighAnsi?.Value ?? ResolveThemeFont(fonts?.HighAnsiTheme?.InnerText));
-            var latinPrefix = (latinFont != null
+            var hasLatinFace = latinFont != null
                 && !latinFont.StartsWith("+", StringComparison.Ordinal)
-                && !string.Equals(latinFont, font, StringComparison.Ordinal))
-                ? $"'{CssSanitize(latinFont)}',"
-                : "";
+                && !string.Equals(latinFont, font, StringComparison.Ordinal);
+            var latinPrefix = hasLatinFace ? $"'{CssSanitize(latinFont!)}'," : "";
+            // Always append a generic family so the run still renders with the right
+            // serif/sans-serif class when neither the primary nor the CJK fallback
+            // is installed (matters in headless browsers like Playwright). The class
+            // is taken from the face the run declares for Latin text: `font` here is
+            // the EastAsia face, so deriving the class from it alone terminated a
+            // 楷体 run in a serif document with `sans-serif`.
+            var generic = GenericFontFamily(hasLatinFace ? latinFont! : font);
             var csSuffix = (csFont != null
                 && !csFont.StartsWith("+", StringComparison.Ordinal)
                 && !string.Equals(csFont, font, StringComparison.Ordinal)
                 && !string.Equals(csFont, latinFont, StringComparison.Ordinal))
                 ? $",'{CssSanitize(csFont)}'"
                 : "";
-            // Latin-led run (distinct ascii face, EastAsia kept only as the
-            // CJK-glyph provider): insert the synth-bold-capable generic right
-            // after the Latin face so that when the Latin font isn't installed
-            // (headless/Playwright), the browser reaches the generic — which
-            // synthesizes bold — BEFORE the EastAsia face. EA faces like
-            // "MS PGothic" carry no bold instance AND block synthetic bold, so
-            // when they lead the Latin glyphs they silently neutralize a run's
-            // <w:b/>. The EastAsia font + its CJK fallback chain still trail the
-            // generic, so CJK glyphs (absent from Latin/generic) continue to
-            // resolve to the EA face per CSS per-glyph matching. Pure CJK runs
-            // (no distinct Latin face → empty latinPrefix) keep the old order:
-            // EA leads, generic last — unchanged.
-            var latinLedGeneric = latinPrefix.Length > 0 ? $"{generic}," : "";
+            // Where the generic family goes depends on what the run draws.
+            // A run with no CJK glyph has no EastAsia face to protect, so the
+            // synth-bold-capable generic goes right after the Latin face: when
+            // the Latin font isn't installed (headless/Playwright) the browser
+            // then reaches a family that synthesizes bold BEFORE the EastAsia
+            // face, which carries no bold instance and blocks synthesis — an EA
+            // face leading Latin glyphs silently neutralizes the run's <w:b/>.
+            // A run that does draw CJK glyphs must reach its declared EastAsia
+            // face first: a generic resolves to a platform font that covers CJK
+            // too, so a generic placed ahead of it swallowed every Chinese glyph
+            // and the declared face was never reached. Pure CJK runs (no
+            // distinct Latin face → empty latinPrefix) are unaffected by the
+            // choice — the generic already trails the EA chain there.
+            var latinLedGeneric = hasLatinFace && !runHasCjk ? $"{generic}," : "";
             parts.Add(fallback != null
                 ? $"font-family:{latinPrefix}{latinLedGeneric}'{CssSanitize(font)}',{fallback}{csSuffix},{generic}"
                 : $"font-family:{latinPrefix}{latinLedGeneric}'{CssSanitize(font)}'{csSuffix},{generic}");
