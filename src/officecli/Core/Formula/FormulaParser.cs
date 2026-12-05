@@ -1512,7 +1512,7 @@ internal static class FormulaParser
                     // (a &= b & c &= d → r l r l). This reverses to
                     // \begin{array}{rl…} (the m:m colSpec path) and truly aligns.
                     // Rows with NO "&" (a single cell, e.g. gather/gathered/
-                    // multline) keep the eqArr path — centered is correct there.
+                    // multiline) keep the eqArr path — centered is correct there.
                     var matRows = rowsMatrix.Elements<M.MatrixRow>().ToList();
                     var maxCells = matRows.Count == 0 ? 0 : matRows.Max(r => r.Elements<M.Base>().Count());
                     if (maxCells >= 2)
