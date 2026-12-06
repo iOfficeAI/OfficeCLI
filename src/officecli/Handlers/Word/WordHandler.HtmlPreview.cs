@@ -726,6 +726,80 @@ public partial class WordHandler
     var pos=getComputedStyle(el).position;
     return pos==='absolute'||pos==='fixed';
   }
+  // True when every child of el is inline-level, so the element's content
+  // flows as text lines and can be cut at a line boundary. A wrapper whose
+  // children are blocks is the page-level case, not this one.
+  function isInlineOnly(el){
+    for(var ic=0;ic<el.children.length;ic++){
+      var dp=getComputedStyle(el.children[ic]).display;
+      if(dp.indexOf('inline')!==0&&dp!=='contents')return false;
+    }
+    return true;
+  }
+  // A block taller than a whole page body cannot fit on any page: moving it
+  // wholesale to the next page carries the same overflow along, and the
+  // splitIdx guard keeps a first-child block intact, so the page box grows
+  // past the page height instead of the text continuing on a second page
+  // (issue #664). Word breaks such a paragraph between two lines. The
+  // smallest character index whose line box already ends past the limit is
+  // the first character of the first overflowing line, so cutting there
+  // lands exactly on a line break: move the remainder into a shallow clone
+  // of the block. Range.getClientRects() supplies the line boxes, so a break
+  // never lands inside a glyph, a run or a styled span. Returns the
+  // continuation block, or null when there is no line boundary to cut at
+  // (not one line fits here, or the content is a single line).
+  function splitBlockAtLine(el,limitPx,bodyTop){
+    if(!el||el.nodeType!==1)return null;
+    if(!isInlineOnly(el))return null;
+    var walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT,null);
+    var nodes=[],tn;
+    while((tn=walker.nextNode())){if(tn.nodeValue&&tn.nodeValue.length)nodes.push(tn);}
+    if(!nodes.length)return null;
+    var totalLen=0;
+    for(var ni=0;ni<nodes.length;ni++)totalLen+=nodes[ni].nodeValue.length;
+    if(totalLen<2)return null;
+    function pointAt(idx){
+      for(var pi2=0;pi2<nodes.length;pi2++){
+        var ln=nodes[pi2].nodeValue.length;
+        if(idx<=ln)return {node:nodes[pi2],off:idx};
+        idx-=ln;
+      }
+      var lastN=nodes[nodes.length-1];
+      return {node:lastN,off:lastN.nodeValue.length};
+    }
+    // The bottom of the LINE BOX that holds character idx, measured on that
+    // single character. A range spanning start..idx would report the previous
+    // line whenever idx starts a new text node or a new line, which is what
+    // made the first cut keep one line too many.
+    function bottomAt(idx){
+      var pt=pointAt(idx);
+      if(pt.off>=pt.node.nodeValue.length)return 1e9;
+      var rng=document.createRange();
+      rng.setStart(pt.node,pt.off);
+      rng.setEnd(pt.node,pt.off+1);
+      var rcs=rng.getClientRects();
+      return rcs.length?rcs[rcs.length-1].bottom:1e9;
+    }
+    var limit=bodyTop+limitPx;
+    // Not even the first line ends above the limit: this page has no room for
+    // any of the block, so it belongs on the next page whole.
+    if(bottomAt(0)>limit+2)return null;
+    var lo=1,hi=totalLen-1,cut=-1;
+    while(lo<=hi){
+      var mid=(lo+hi)>>1;
+      if(bottomAt(mid)>limit+1){cut=mid;hi=mid-1;}else{lo=mid+1;}
+    }
+    if(cut<=0||cut>=totalLen)return null;
+    var pt=pointAt(cut);
+    var tail=document.createRange();
+    tail.setStart(pt.node,pt.off);
+    tail.setEnd(el,el.childNodes.length);
+    var frag=tail.extractContents();
+    if(!frag.childNodes.length)return null;
+    var cont=el.cloneNode(false);
+    cont.appendChild(frag);
+    return cont;
+  }
   // A header child is a full-page background / watermark layer (paint-behind,
   // must NOT push the body down — R47 full-bleed cover, behind-text watermark)
   // when it spans ~the whole page. An ordinary header logo (inline OR anchored
@@ -801,6 +875,7 @@ public partial class WordHandler
     });
   }
   function paginate(){
+    var splitsAtStart=window._wpSplitCount||0;
     // Reflow tall headers BEFORE measuring body overflow so the pushed-down
     // body height is accounted for when picking split points.
     document.querySelectorAll('.page').forEach(adjustHeaderPadding);
@@ -968,6 +1043,33 @@ public partial class WordHandler
           splitIdx=children.indexOf(cont);
         }
       }
+      // A block that is itself taller than a whole page body cannot fit on
+      // any page, so moving it whole to the next page only moves the overflow
+      // with it — and as a first child the splitIdx guard below keeps it
+      // intact, leaving an oversized page (issue #664). Cut it at the last
+      // line boundary that fits here and let the continuation carry the rest;
+      // a later pass splits that continuation again while it is still taller
+      // than a page.
+      if(firstOverflow&&firstOverflow.nodeType===1
+         &&firstOverflow.tagName!=='TABLE'
+         &&firstOverflow.tagName!=='OL'&&firstOverflow.tagName!=='UL'
+         &&!isOutOfFlow(firstOverflow)){
+        var elTopPx=firstOverflow.offsetTop-body.offsetTop;
+        if(firstOverflow.offsetHeight>availH+2&&elTopPx<availH-2){
+          var blockCont=splitBlockAtLine(firstOverflow,availH,body.getBoundingClientRect().top);
+          if(blockCont){
+            firstOverflow.parentNode.insertBefore(blockCont,firstOverflow.nextSibling);
+            window._wpSplitCount=(window._wpSplitCount||0)+1;
+          }
+          // Whatever the outcome, the first part stays on this page: a block
+          // taller than a page body cannot fit on any other page either, so
+          // moving it would only blank this page and repeat the overflow one
+          // page down (the same reason the splitIdx===0 guard below keeps an
+          // oversized first child). The block that follows starts the new page.
+          children=Array.from(body.children);
+          splitIdx=children.indexOf(firstOverflow)+1;
+        }
+      }
       // When the first child itself exceeds page height, keep it on this
       // page and split after, so the oversized element is not silently
       // dropped by being moved to a new (still-oversized) page.
@@ -1115,7 +1217,24 @@ public partial class WordHandler
         if(bt>ch)ch=bt;
         if(c.offsetHeight>0)visibleCount++;
       });
-      if(ch>maxBodyH-fh+2 && visibleCount>1){again=true;break;}
+      if(ch>maxBodyH-fh+2){
+        if(visibleCount>1){again=true;break;}
+        // A page whose single visible child is a block taller than a page is
+        // still reducible by the line split above — that is the long-paragraph
+        // case. Recurse ONLY when this pass actually split something, so a
+        // block with no line boundary to cut at cannot loop forever.
+        if((window._wpSplitCount||0)>splitsAtStart){
+          var onlyChild=null;
+          Array.from(b.children).forEach(function(c){
+            if(c.classList.contains('footnotes'))return;
+            if(isOutOfFlow(c))return;
+            if(c.offsetHeight>0)onlyChild=c;
+          });
+          if(onlyChild&&onlyChild.nodeType===1&&onlyChild.tagName!=='TABLE'
+             &&onlyChild.tagName!=='OL'&&onlyChild.tagName!=='UL'
+             &&onlyChild.offsetHeight>maxBodyH-fh+2){again=true;break;}
+        }
+      }
     }
     // Pages created in this (terminal, non-recursing) pass still need their
     // cloned header reflowed — adjustHeaderPadding is idempotent.
