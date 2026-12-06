@@ -721,6 +721,109 @@ public partial class WordHandler
   // document down. Skip these elements when measuring flow height / picking
   // split points so they paint where the renderer placed them without
   // displacing in-flow siblings.
+  // A paragraph the paginator may break between two of its lines: plain
+  // flowing text only. Anything carrying a box that cannot be cut by a text
+  // offset (pictures, formulas, tab layouts, floats) stays whole, as before.
+  function paraSplittable(el){
+    if(el.tagName!=='P'||el._wpNoSplit)return false;
+    if(el.className&&/\S/.test(el.className))return false;
+    if(el.getAttribute('data-keep-lines')==='1')return false;
+    if(el.querySelector('img,svg,table,canvas,iframe,math,div,.katex,[style*=float]'))return false;
+    var cs=getComputedStyle(el);
+    if(cs.display!=='block'||cs.position==='absolute'||cs.cssFloat!=='none')return false;
+    if(cs.writingMode&&cs.writingMode!=='horizontal-tb')return false;
+    return true;
+  }
+  // Break `el` at the last line boundary that still fits above limitRel (px
+  // below the top of body). The lines that do not fit are moved into a clone of the
+  // paragraph, which is returned (not inserted); null when no break is allowed.
+  // Line boundaries are read from layout — one Range rect per character,
+  // binary-searched — so the break is where the browser actually wrapped.
+  // Widow/orphan control (Word's default) keeps at least two lines on each
+  // side; data-widow='0' turns it off for the paragraph.
+  function splitParaAtLine(el,body,limitRel){
+    var tw=document.createTreeWalker(el,NodeFilter.SHOW_TEXT,null);
+    var nodes=[],starts=[],N=0,nd;
+    while((nd=tw.nextNode())){nodes.push(nd);starts.push(N);N+=nd.nodeValue.length;}
+    if(N<2)return null;
+    var rg=document.createRange();
+    function loc(i){
+      var lo=0,hi=nodes.length-1;
+      while(lo<hi){var m=(lo+hi+1)>>1;if(starts[m]<=i)lo=m;else hi=m-1;}
+      return [nodes[lo],i-starts[lo]];
+    }
+    var cache={};
+    // Box of the first character at or after i that has one (collapsed
+    // whitespace has none); null past the last such character.
+    function rect(i){
+      for(var j=i;j<N;j++){
+        var r=cache[j];
+        if(r===undefined){
+          var l=loc(j);rg.setStart(l[0],l[1]);rg.setEnd(l[0],l[1]+1);
+          var rs=rg.getClientRects();r=null;
+          for(var q=0;q<rs.length;q++){if(rs[q].width>0&&rs[q].height>0){r=rs[q];break;}}
+          cache[j]=r;
+        }
+        if(r)return r;
+      }
+      return null;
+    }
+    function firstWhere(pred){
+      var lo=0,hi=N;
+      while(lo<hi){var m=(lo+hi)>>1;var r=rect(m);if(!r||pred(r))hi=m;else lo=m+1;}
+      return lo;
+    }
+    function lineStart(i){
+      var r=rect(i);if(!r)return i;
+      var t=r.top-0.5;
+      return firstWhere(function(x){return (x.top+x.bottom)/2>t;});
+    }
+    function prevLineStart(i){return i>0?lineStart(i-1):0;}
+    var br=body.getBoundingClientRect();
+    // Pages may be CSS-scaled to fit the window; rects are in scaled px.
+    var sc=body.offsetHeight>0?br.height/body.offsetHeight:1;
+    if(!(sc>0))sc=1;
+    var limit=br.top+(limitRel+2)*sc;
+    // A line's box is its line-height centred on the glyph box.
+    var lh=parseFloat(getComputedStyle(el).lineHeight)*sc;
+    var k=firstWhere(function(x){
+      return (lh>0?(x.top+x.bottom)/2+lh/2:x.bottom)>limit;
+    });
+    if(k>=N||!rect(k))return null;
+    var s=lineStart(k);
+    var widow=el.getAttribute('data-widow')!=='0';
+    if(widow){
+      var last=N-1;while(last>0&&!rect(last))last--;
+      if(lineStart(last)<=s)s=prevLineStart(s);
+      if(s<=0||prevLineStart(s)<=0)return null;
+    }
+    if(s<=0)return null;
+    function cut(at){
+      var l=loc(at);var r=document.createRange();
+      r.setStart(l[0],l[1]);r.setEnd(el,el.childNodes.length);
+      return r.extractContents();
+    }
+    var justify=getComputedStyle(el).textAlign==='justify';
+    var cont=el.cloneNode(false);
+    cont.removeAttribute('id');
+    cont.setAttribute('data-cont','1');
+    cont.style.textIndent='0';
+    cont.style.marginTop='0';
+    cont.appendChild(cut(s));
+    el.style.marginBottom='0';
+    if(justify)el.style.textAlignLast='justify';
+    // Safety net: when the estimate left the head a line too long, hand
+    // further lines over while the orphan rule still allows it.
+    for(var g=0;g<3;g++){
+      if(el.offsetTop+el.offsetHeight-body.offsetTop<=limitRel+2)break;
+      N=s;cache={};
+      var s2=prevLineStart(s);
+      if(s2<=0||(widow&&prevLineStart(s2)<=0))break;
+      cont.insertBefore(cut(s2),cont.firstChild);
+      s=s2;
+    }
+    return cont;
+  }
   function isOutOfFlow(el){
     if(!el||el.nodeType!==1)return false;
     var pos=getComputedStyle(el).position;
@@ -968,9 +1071,23 @@ public partial class WordHandler
           splitIdx=children.indexOf(cont);
         }
       }
-      // When the first child itself exceeds page height, keep it on this
-      // page and split after, so the oversized element is not silently
-      // dropped by being moved to a new (still-oversized) page.
+      // A text paragraph that crosses the page bottom breaks between two of
+      // its lines, the way Word paginates it: the lines that fit stay, the
+      // rest become a continuation paragraph that leads the next page. A
+      // paragraph longer than a page is cut again on each page it reaches.
+      if(firstOverflow&&paraSplittable(firstOverflow)){
+        var pcont=splitParaAtLine(firstOverflow,body,availH);
+        if(pcont){
+          firstOverflow.parentNode.insertBefore(pcont,firstOverflow.nextSibling);
+          children=Array.from(body.children);
+          splitIdx=children.indexOf(pcont);
+        }
+        // Leading the page and still not breakable: irreducible, do not retry.
+        else if(splitIdx===0)firstOverflow._wpNoSplit=true;
+      }
+      // When the first child itself exceeds page height and cannot be broken,
+      // keep it on this page and split after, so the oversized element is not
+      // silently dropped by being moved to a new (still-oversized) page.
       if(splitIdx===0)splitIdx=1;
       // Sync mode: greedy multi-split — walk children once, find ALL break
       // points based on cumulative offsetTop/Height, and create N new pages
@@ -1004,20 +1121,42 @@ public partial class WordHandler
         // (flex items don't collapse), bot-segStartTop with
         // segStartTop=leader.oldTop directly equals the leader's newBottom in
         // the new page-body. No margin-top shift needed.
-        var splits=[0];
-        var segStartTop=movable[0].top;
-        for(var i=1;i<movable.length;i++){
-          var bot=movable[i].top+movable[i].h;
-          if(bot-segStartTop>availH+2){
-            splits.push(i);
-            segStartTop=movable[i].top;
+        // A text paragraph that crosses a page bottom is broken between two
+        // of its lines (see splitParaAtLine): its head closes the segment and
+        // the continuation leads the next one. Breaking reflows what follows,
+        // so positions are read live instead of from the snapshot above; with
+        // no break in the way that costs no extra layout.
+        var list=movable.map(function(m){return m.el;});
+        var segs=[];
+        var cur=null;
+        var segStartTop=0;
+        var li=0;
+        var startSeg=function(e){
+          cur=[e];segs.push(cur);segStartTop=e.offsetTop-bodyT;
+          // A leader taller than the page is cut once per page it fills.
+          while(e.offsetHeight>availH+2&&paraSplittable(e)){
+            var lc=splitParaAtLine(e,body,segStartTop+availH);
+            if(!lc){e._wpNoSplit=true;break;}
+            e.parentNode.insertBefore(lc,e.nextSibling);
+            list.splice(li+1,0,lc);li++;e=lc;
+            cur=[e];segs.push(cur);segStartTop=e.offsetTop-bodyT;
           }
+        };
+        startSeg(list[0]);
+        for(li=li+1;li<list.length;li++){
+          var le=list[li];
+          var bot=le.offsetTop-bodyT+le.offsetHeight;
+          if(bot-segStartTop<=availH+2){cur.push(le);continue;}
+          var lcont=paraSplittable(le)?splitParaAtLine(le,body,segStartTop+availH):null;
+          if(lcont){
+            le.parentNode.insertBefore(lcont,le.nextSibling);
+            cur.push(le);
+            list.splice(li+1,0,lcont);li++;le=lcont;
+          }
+          startSeg(le);
         }
-        // splits = [0, k1, k2, ...]: segment s holds movable[splits[s]..splits[s+1]-1]
         var prevWrapper=page.closest('.page-wrapper')||page;
-        for(var s=0;s<splits.length;s++){
-          var segStart=splits[s];
-          var segEnd=s+1<splits.length?splits[s+1]:movable.length;
+        for(var s=0;s<segs.length;s++){
           var nw=document.createElement('div');
           nw.className='page-wrapper';
           var np=document.createElement('div');
@@ -1025,8 +1164,8 @@ public partial class WordHandler
           np.style.cssText=page.style.cssText;
           var nb=document.createElement('div');
           nb.className='page-body page-body-cont';
-          for(var mi=segStart;mi<segEnd;mi++){
-            nb.appendChild(movable[mi].el);
+          for(var mi=0;mi<segs[s].length;mi++){
+            nb.appendChild(segs[s][mi]);
           }
           var _hT=pickHtpl(pi+s+2);
           if(_hT){
@@ -1108,14 +1247,16 @@ public partial class WordHandler
       var fh=f?f.offsetHeight:0;
       var ch=0;
       var visibleCount=0;
+      var lone=null;
       Array.from(b.children).forEach(function(c){
         if(c.classList.contains('footnotes'))return;
         if(isOutOfFlow(c))return;
         var bt=c.offsetTop+c.offsetHeight-b.offsetTop;
         if(bt>ch)ch=bt;
-        if(c.offsetHeight>0)visibleCount++;
+        if(c.offsetHeight>0){visibleCount++;lone=c;}
       });
-      if(ch>maxBodyH-fh+2 && visibleCount>1){again=true;break;}
+      // A lone paragraph is reducible too while it can still be broken by line.
+      if(ch>maxBodyH-fh+2 && (visibleCount>1||(lone&&paraSplittable(lone)))){again=true;break;}
     }
     // Pages created in this (terminal, non-recursing) pass still need their
     // cloned header reflowed — adjustHeaderPadding is idempotent.
@@ -3388,6 +3529,7 @@ public partial class WordHandler
                     var pTag = HasBlockLevelDrawing(para) ? "div" : "p";
                     sb.Append("<").Append(pTag);
                     sb.Append($" data-path=\"/body/p[{wParaCount}]\"");
+                    sb.Append(ParagraphPaginationAttrs(para));
                     // Add CSS class for TOC paragraphs (suppress hyperlink styling, enable dot leaders).
                     // Match by resolved style NAME too, not just styleId prefix: WPS / localized
                     // Word emit numeric styleIds (e.g. "28") whose display name is "toc 1", so a

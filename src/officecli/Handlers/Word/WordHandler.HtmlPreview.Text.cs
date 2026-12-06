@@ -338,6 +338,7 @@ public partial class WordHandler
             classes.Add("has-aligned-tab");
         if (classes.Count > 0)
             sb.Append($" class=\"{string.Join(" ", classes)}\"");
+        sb.Append(ParagraphPaginationAttrs(para));
         var pStyle = GetParagraphInlineCss(para);
         // A paragraph that anchors a wrapNone shape positioned relative to the
         // column/paragraph (e.g. checkbox rectangles floated over a label list)
@@ -351,6 +352,48 @@ public partial class WordHandler
             sb.Append($" style=\"{pStyle}\"");
         sb.Append(">");
         return sb.ToString();
+    }
+
+    // Attributes the client-side paginator reads before breaking a paragraph
+    // between two lines: keepLines forbids the break, and widowControl (on
+    // unless switched off) keeps two lines on each side of it.
+    private string ParagraphPaginationAttrs(Paragraph para)
+    {
+        var attrs = "";
+        if (ResolveParagraphOnOff<KeepLines>(para) == true)
+            attrs += " data-keep-lines=\"1\"";
+        if (ResolveParagraphOnOff<WidowControl>(para) == false)
+            attrs += " data-widow=\"0\"";
+        return attrs;
+    }
+
+    // Effective value of an on/off paragraph property: the paragraph's own
+    // pPr, then its style chain (the default paragraph style when it names
+    // none), then docDefaults. Null when nothing declares it.
+    private bool? ResolveParagraphOnOff<T>(Paragraph para) where T : OnOffType
+    {
+        static bool? Read(OpenXmlElement? container)
+        {
+            var e = container?.GetFirstChild<T>();
+            return e == null ? null : (e.Val == null || e.Val.Value);
+        }
+        var pPr = para.ParagraphProperties;
+        var own = Read(pPr);
+        if (own != null) return own;
+        var styles = _doc.MainDocumentPart?.StyleDefinitionsPart?.Styles;
+        var styleId = pPr?.ParagraphStyleId?.Val?.Value
+            ?? styles?.Elements<Style>().FirstOrDefault(s =>
+                s.Type?.Value == StyleValues.Paragraph && s.Default?.Value == true)?.StyleId?.Value;
+        var visited = new HashSet<string>();
+        while (styleId != null && visited.Add(styleId))
+        {
+            var style = FindStyleById(styleId);
+            if (style == null) break;
+            var v = Read(style.StyleParagraphProperties);
+            if (v != null) return v;
+            styleId = style.BasedOn?.Val?.Value;
+        }
+        return Read(styles?.DocDefaults?.ParagraphPropertiesDefault?.ParagraphPropertiesBaseStyle);
     }
 
     // A paragraph belongs to a TOC entry when its style is one of the toc-N

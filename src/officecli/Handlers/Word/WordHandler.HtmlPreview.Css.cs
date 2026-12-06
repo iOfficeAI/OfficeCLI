@@ -3331,6 +3331,10 @@ public partial class WordHandler
            is intentionally not matched here, so its first-paragraph
            spaceBefore renders the way Word emits it. */
         .page-body-cont > :first-child {{ margin-top: 0 !important; }}
+        /* Space after the last block on a page is dropped, as Word drops it at
+           a page bottom. The paginator measures content without it, so a page
+           filled to its last line would otherwise grow by that margin. */
+        .page-body > :last-child {{ margin-bottom: 0 !important; }}
         .page-body > img + h1, .page-body > img + img + h1 {{ margin-top: 0 !important; }}
         .doc-header, .doc-footer {{ font-size: {dd.SizePt:0.##}pt; }}
         /* Word paints the header/footer in a layer BEHIND the main body text
