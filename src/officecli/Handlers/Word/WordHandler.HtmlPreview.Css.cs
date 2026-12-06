@@ -375,20 +375,13 @@ public partial class WordHandler
                 paraFontSizePt = hp / 2.0;
             }
 
-            var fonts = rProps.RunFonts;
-            var paraFont = fonts?.EastAsia?.Value ?? ResolveThemeFont(fonts?.EastAsiaTheme?.InnerText)
-                ?? fonts?.Ascii?.Value ?? ResolveThemeFont(fonts?.AsciiTheme?.InnerText)
-                ?? fonts?.HighAnsi?.Value ?? ResolveThemeFont(fonts?.HighAnsiTheme?.InnerText);
-            if (!string.IsNullOrEmpty(paraFont)
-                && !paraFont.StartsWith("+", StringComparison.Ordinal)
-                && !string.Equals(paraFont, ReadDocDefaults().Font, StringComparison.Ordinal))
-            {
-                var fallback = GetChineseFontFallback(paraFont);
-                var generic = GenericFontFamily(paraFont);
-                parts.Add(fallback != null
-                    ? $"font-family:'{CssSanitize(paraFont)}',{fallback},{generic}"
-                    : $"font-family:'{CssSanitize(paraFont)}',{generic}");
-            }
+            // Same stack as the run's own span. A strut led by a different
+            // primary face sits on a different baseline offset than the span,
+            // and the union of the two boxes makes every line taller than the
+            // line-height — one pixel per line, which costs an exact-spaced
+            // page its last line.
+            var paraFontCss = BuildRunFontFamilyCss(rProps, out _);
+            if (paraFontCss != null) parts.Add(paraFontCss);
         }
 
         var pProps = para.ParagraphProperties;
@@ -1623,12 +1616,14 @@ public partial class WordHandler
         return $"line-height:{ratio:0.####}";
     }
 
-    private string GetRunInlineCss(RunProperties? rProps, Paragraph? para = null)
+    /// <summary>
+    /// The font-family declaration for a run's resolved properties, or null
+    /// when the run adds nothing to the body default. The paragraph's own
+    /// font-family is built by the same routine from its first text run, so
+    /// the paragraph strut and the run's inline box share one primary face.
+    /// </summary>
+    private string? BuildRunFontFamilyCss(RunProperties rProps, out string? font)
     {
-        if (rProps == null) return "";
-        var parts = new List<string>();
-
-        // Font
         var fonts = rProps.RunFonts;
         // CS slot priority for RTL runs (Arabic / Hebrew). When the run is
         // tagged <w:rtl/>, ComplexScript is the script-correct face — without
@@ -1642,7 +1637,7 @@ public partial class WordHandler
         // matching *Theme attribute against theme1.xml. This is what
         // styles like Title (rFonts asciiTheme="majorHAnsi") rely on —
         // without it the run silently falls back to the body default.
-        var font = isRtlRun
+        font = isRtlRun
             ? (fonts?.ComplexScript?.Value ?? ResolveThemeFont(fonts?.ComplexScriptTheme?.InnerText)
                ?? fonts?.Ascii?.Value ?? ResolveThemeFont(fonts?.AsciiTheme?.InnerText)
                ?? fonts?.HighAnsi?.Value ?? ResolveThemeFont(fonts?.HighAnsiTheme?.InnerText))
@@ -1694,21 +1689,22 @@ public partial class WordHandler
                 ? $",'{CssSanitize(csFont)}'"
                 : "";
             // Latin-led run (distinct ascii face, EastAsia kept only as the
-            // CJK-glyph provider): insert the synth-bold-capable generic right
-            // after the Latin face so that when the Latin font isn't installed
-            // (headless/Playwright), the browser reaches the generic — which
-            // synthesizes bold — BEFORE the EastAsia face. EA faces like
-            // "MS PGothic" carry no bold instance AND block synthetic bold, so
-            // when they lead the Latin glyphs they silently neutralize a run's
-            // <w:b/>. The EastAsia font + its CJK fallback chain still trail the
-            // generic, so CJK glyphs (absent from Latin/generic) continue to
-            // resolve to the EA face per CSS per-glyph matching. Pure CJK runs
-            // (no distinct Latin face → empty latinPrefix) keep the old order:
-            // EA leads, generic last — unchanged.
-            var latinLedGeneric = latinPrefix.Length > 0 ? $"{generic}," : "";
-            parts.Add(fallback != null
+            // CJK-glyph provider): when the Latin font isn't installed
+            // (headless/Playwright) its glyphs must not fall to the EastAsia
+            // face — faces like "MS PGothic" carry no bold instance AND block
+            // synthetic bold, so they silently neutralize a run's <w:b/>. A
+            // generic family here would catch them, but it also catches every
+            // CJK glyph: the browser maps a generic to a system face per script
+            // (Hiragino on macOS), so the declared EastAsia face behind it was
+            // never reached. Use the Latin-only bridge family instead — its
+            // unicode-range stops at Latin/Greek/Cyrillic, so CJK glyphs skip
+            // it and resolve to the EastAsia face and its fallback chain. Pure
+            // CJK runs (no distinct Latin face → empty latinPrefix) keep the
+            // old order: EA leads, generic last — unchanged.
+            var latinLedGeneric = latinPrefix.Length > 0 ? $"{LatinBridgeFamily(latinFont!)}," : "";
+            return fallback != null
                 ? $"font-family:{latinPrefix}{latinLedGeneric}'{CssSanitize(font)}',{fallback}{csSuffix},{generic}"
-                : $"font-family:{latinPrefix}{latinLedGeneric}'{CssSanitize(font)}'{csSuffix},{generic}");
+                : $"font-family:{latinPrefix}{latinLedGeneric}'{CssSanitize(font)}'{csSuffix},{generic}";
         }
         else if (csFont != null
             && !csFont.StartsWith("+", StringComparison.Ordinal)
@@ -1718,8 +1714,19 @@ public partial class WordHandler
             // the complex-script face is the only one declared, so it leads the
             // stack. Without this the span emitted no font-family at all.
             var generic = GenericFontFamily(csFont);
-            parts.Add($"font-family:'{CssSanitize(csFont)}',{generic}");
+            return $"font-family:'{CssSanitize(csFont)}',{generic}";
         }
+        return null;
+    }
+
+    private string GetRunInlineCss(RunProperties? rProps, Paragraph? para = null)
+    {
+        if (rProps == null) return "";
+        var parts = new List<string>();
+
+        // Font
+        var fontFamilyCss = BuildRunFontFamilyCss(rProps, out var font);
+        if (fontFamilyCss != null) parts.Add(fontFamilyCss);
 
         // Size (stored as half-points)
         var size = rProps.FontSize?.Val?.Value;
@@ -2786,6 +2793,34 @@ public partial class WordHandler
             : "sans-serif";
 
     /// <summary>
+    /// The Latin-only stand-in for a generic family: a family declared by
+    /// <see cref="LatinBridgeFontFaces"/> whose unicode-range excludes CJK, so
+    /// it can sit ahead of an East Asian face without taking its glyphs.
+    /// </summary>
+    private static string LatinBridgeFamily(string latinFont)
+        => "'officecli-latin-" + GenericFontFamily(latinFont) + "'";
+
+    /// <summary>@font-face rules for the three Latin bridge families.</summary>
+    private static string LatinBridgeFontFaces()
+    {
+        const string range = "U+0020-024F, U+0370-052F, U+1E00-1EFF";
+        var classes = new (string Generic, string[] Faces)[]
+        {
+            ("serif", new[] { "Times New Roman", "Times", "Liberation Serif", "DejaVu Serif", "Noto Serif" }),
+            ("sans-serif", new[] { "Arial", "Helvetica", "Liberation Sans", "DejaVu Sans", "Noto Sans" }),
+            ("monospace", new[] { "Courier New", "Courier", "Liberation Mono", "DejaVu Sans Mono" }),
+        };
+        var sb = new StringBuilder();
+        foreach (var (generic, faces) in classes)
+        {
+            string Src(string suffix) => string.Join(", ", faces.Select(f => $"local('{f}{suffix}')"));
+            sb.AppendLine($"@font-face {{ font-family: 'officecli-latin-{generic}'; src: {Src("")}; unicode-range: {range}; }}");
+            sb.AppendLine($"@font-face {{ font-family: 'officecli-latin-{generic}'; font-weight: bold; src: {Src(" Bold")}; unicode-range: {range}; }}");
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>
     /// Returns CSS fallback fonts for common Windows Chinese fonts that are unavailable on Mac.
     /// </summary>
     private string? GetChineseFontFallback(string font)
@@ -3406,14 +3441,16 @@ public partial class WordHandler
     {
         var lower = docFont.ToLowerInvariant();
         // Style-specific Chinese matches — preserve serif/sans/handwriting style.
+        // FangSong first: its names contain "宋" / "song" and would otherwise
+        // be taken for a Song face.
+        if (lower.Contains("仿宋") || lower.Contains("fangsong"))
+            return ", 'FangSong', 'STFangsong'";
         if (lower.Contains("宋") || lower.Contains("song") || lower == "simsun")
             return ", 'Songti SC', 'STSong'";
         if (lower.Contains("黑") || lower.Contains("hei") || lower == "simhei")
             return ", 'PingFang SC', 'STHeiti'";
         if (lower.Contains("楷") || lower.Contains("kai"))
             return ", 'Kaiti SC', 'STKaiti'";
-        if (lower.Contains("仿宋") || lower.Contains("fangsong"))
-            return ", 'STFangsong'";
         // Style-specific Japanese matches.
         if (lower.Contains("明朝") || lower.Contains("mincho"))
             return ", 'Hiragino Mincho ProN', 'Yu Mincho', 'MS Mincho'";

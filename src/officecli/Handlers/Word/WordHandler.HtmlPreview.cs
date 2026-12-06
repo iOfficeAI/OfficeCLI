@@ -2031,6 +2031,7 @@ public partial class WordHandler
             sb.AppendLine($"@font-face {{ font-family: '{safeFont}'; font-style: italic; src: {Src(" Italic")};{overrides} }}");
             sb.AppendLine($"@font-face {{ font-family: '{safeFont}'; font-weight: bold; font-style: italic; src: {Src(" Bold Italic")};{overrides} }}");
         }
+        sb.Append(LatinBridgeFontFaces());
         return sb.ToString();
     }
 
