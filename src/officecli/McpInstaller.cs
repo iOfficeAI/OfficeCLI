@@ -66,8 +66,8 @@ public static class McpInstaller
         return null;
     }
 
-    /// <summary>Returns true if the target was recognized; false on unknown
-    /// target (so the CLI can surface a non-zero exit code).</summary>
+    /// <summary>Returns false on an unknown target or when the registration
+    /// could not be written (so the CLI can surface a non-zero exit code).</summary>
     public static bool Install(string target)
     {
         switch (target.ToLowerInvariant())
@@ -77,16 +77,16 @@ public static class McpInstaller
                 return true;
             case "claude" or "claude-code":
                 InstallClaude();
-                return true;
+                return !_installFailed;
             case "cursor":
                 InstallCursor();
-                return true;
+                return !_installFailed;
             case "vscode" or "copilot":
                 InstallVsCode();
-                return true;
+                return !_installFailed;
             case "opencode":
                 InstallOpenCode();
-                return true;
+                return !_installFailed;
             case "list":
                 ListStatus();
                 return true;
@@ -122,7 +122,11 @@ public static class McpInstaller
                 UninstallJson("cursor", GetCursorMcpPath(), "mcpServers");
                 return true;
             case "vscode" or "copilot":
-                UninstallJson("vscode", GetVsCodeMcpPath(), "mcpServers");
+                UninstallJson("vscode", GetVsCodeMcpPath(), "servers");
+                // An older build registered under ~/.vscode/mcp.json, which VS
+                // Code only reads as a workspace file; sweep that entry too.
+                if (File.Exists(GetLegacyVsCodeMcpPath()))
+                    UninstallJson("vscode (legacy ~/.vscode/mcp.json)", GetLegacyVsCodeMcpPath(), "mcpServers");
                 return true;
             case "opencode":
                 UninstallJson("OpenCode", GetOpenCodeConfigPath(), "mcp");
@@ -287,11 +291,34 @@ public static class McpInstaller
 
     // ==================== VS Code ====================
 
-    private static string GetVsCodeMcpPath() =>
+    // VS Code keeps a user's MCP servers in the profile's mcp.json, under
+    // "servers" — the file `code --add-mcp` writes:
+    //   macOS    ~/Library/Application Support/Code/User/mcp.json
+    //   Windows  %APPDATA%\Code\User\mcp.json
+    //   Linux    $XDG_CONFIG_HOME/Code/User/mcp.json (default ~/.config)
+    // ~/.vscode/mcp.json is not that file: a `.vscode/mcp.json` is a workspace
+    // file, read only while its folder is the open workspace.
+    private static string GetVsCodeMcpPath()
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string configRoot;
+        if (OperatingSystem.IsWindows())
+            configRoot = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        else if (OperatingSystem.IsMacOS())
+            configRoot = Path.Combine(home, "Library", "Application Support");
+        else
+        {
+            var xdg = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+            configRoot = string.IsNullOrEmpty(xdg) ? Path.Combine(home, ".config") : xdg;
+        }
+        return Path.Combine(configRoot, "Code", "User", "mcp.json");
+    }
+
+    private static string GetLegacyVsCodeMcpPath() =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".vscode", "mcp.json");
 
     private static void InstallVsCode() =>
-        InstallJson("VS Code Copilot", GetVsCodeMcpPath(), "mcpServers");
+        InstallJson("VS Code", GetVsCodeMcpPath(), "servers");
 
     // ==================== OpenCode ====================
 
@@ -315,7 +342,19 @@ public static class McpInstaller
         AllowTrailingCommas = true,
     };
 
-    private static void InstallJson(string clientName, string configPath, string serversKey,
+    /// <summary>
+    /// Add the officecli entry to a client's JSON config, keeping everything
+    /// else in the file. A file that exists but is not a JSON object is left
+    /// exactly as it is and the registration fails: the file also holds the
+    /// client's other servers and settings (for some clients, their whole state),
+    /// and writing a fresh one in its place would discard them. An empty file
+    /// carries nothing to lose and is treated as absent.
+    /// </summary>
+    // Set when a registration could not be written; Install() turns it into
+    // the command's exit code.
+    private static bool _installFailed;
+
+    private static bool InstallJson(string clientName, string configPath, string serversKey,
         bool openCodeShape = false, string? schemaUrl = null)
     {
         var dir = Path.GetDirectoryName(configPath);
@@ -324,13 +363,29 @@ public static class McpInstaller
         var root = new Dictionary<string, object>();
         if (File.Exists(configPath))
         {
-            try
+            var text = File.ReadAllText(configPath);
+            if (!string.IsNullOrWhiteSpace(text))
             {
-                using var doc = JsonDocument.Parse(File.ReadAllText(configPath), LenientJson);
-                foreach (var prop in doc.RootElement.EnumerateObject())
-                    root[prop.Name] = prop.Value.Clone();
+                string? problem = null;
+                try
+                {
+                    using var doc = JsonDocument.Parse(text, LenientJson);
+                    if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                        problem = "its top level is not a JSON object";
+                    else
+                        foreach (var prop in doc.RootElement.EnumerateObject())
+                            root[prop.Name] = prop.Value.Clone();
+                }
+                catch (JsonException ex) { problem = ex.Message; }
+                if (problem != null)
+                {
+                    Console.Error.WriteLine($"Error: cannot register officecli MCP in {clientName}: {configPath} is not valid JSON ({problem}).");
+                    Console.Error.WriteLine("  The file was left unchanged. Fix it and run the command again, or add this entry by hand:");
+                    Console.Error.WriteLine($"  \"{serversKey}\": {{ \"officecli\": {ManualEntryJson(openCodeShape)} }}");
+                    _installFailed = true;
+                    return false;
+                }
             }
-            catch { /* start fresh if parse fails */ }
         }
         if (schemaUrl != null && !root.ContainsKey("$schema"))
             root["$schema"] = JsonDocument.Parse($"\"{schemaUrl}\"").RootElement.Clone();
@@ -367,10 +422,34 @@ public static class McpInstaller
             w.WriteEndObject();
         }
 
-        File.WriteAllText(configPath, System.Text.Encoding.UTF8.GetString(ms.ToArray()) + "\n");
+        WriteFileAtomically(configPath, System.Text.Encoding.UTF8.GetString(ms.ToArray()) + "\n");
 
         Console.WriteLine($"Registered officecli MCP in {clientName}.");
         Console.WriteLine($"  Config: {configPath}");
+        return true;
+    }
+
+    private static string ManualEntryJson(bool openCodeShape) => openCodeShape
+        ? $"{{ \"type\": \"local\", \"command\": [\"{EscapeJson(OfficecliPath)}\", \"mcp\"] }}"
+        : $"{{ \"command\": \"{EscapeJson(OfficecliPath)}\", \"args\": [\"mcp\"] }}";
+
+    // Write through a sibling temp file and a rename, so the client never
+    // reads a half-written config and a failed write leaves the old one.
+    private static void WriteFileAtomically(string path, string content)
+    {
+        // Rename onto the link's target, not the link: a config that is a
+        // symlink (dotfile managers) must stay one.
+        try { path = new FileInfo(path).ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? path; } catch { }
+        var tmp = path + ".officecli-tmp";
+        try
+        {
+            File.WriteAllText(tmp, content);
+            File.Move(tmp, path, overwrite: true);
+        }
+        finally
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+        }
     }
 
     private static void WriteServersDict(Utf8JsonWriter w, Dictionary<string, object> dict)
@@ -446,7 +525,7 @@ public static class McpInstaller
                 }
                 w.WriteEndObject();
             }
-            File.WriteAllText(configPath, System.Text.Encoding.UTF8.GetString(ms.ToArray()) + "\n");
+            WriteFileAtomically(configPath, System.Text.Encoding.UTF8.GetString(ms.ToArray()) + "\n");
             Console.WriteLine($"Removed officecli MCP from {clientName}.");
         }
         catch (Exception ex)
@@ -467,7 +546,7 @@ public static class McpInstaller
             ".cache", "lm-studio", "extensions", "plugins", "mcp", "officecli", "manifest.json"));
         CheckJsonStatus("Claude Code", GetClaudeConfigPath());
         CheckJsonStatus("Cursor", GetCursorMcpPath());
-        CheckJsonStatus("VS Code", GetVsCodeMcpPath());
+        CheckJsonStatus("VS Code", GetVsCodeMcpPath(), "servers");
         CheckJsonStatus("OpenCode", GetOpenCodeConfigPath(), "mcp");
 
         Console.WriteLine();

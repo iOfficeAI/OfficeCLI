@@ -188,6 +188,22 @@ public partial class PowerPointHandler
                             $"Connector '{key}={reference}' references a different slide; a connector can "
                             + $"only attach to shapes on its own slide (slide {cxnSlideNum}).");
                 }
+                // A connection-site key describes an attachment, so it needs the
+                // shape it attaches to. Alone it used to be reported as an
+                // unsupported property after the connector had been created;
+                // say what is missing instead, before anything is written.
+                void RequireEndpoint(string endpoint, string[] endpointKeys, string[] siteKeys)
+                {
+                    if (endpointKeys.Any(k => properties.Keys.Any(pk => string.Equals(pk, k, StringComparison.OrdinalIgnoreCase)))) return;
+                    var used = properties.Keys.Where(pk => siteKeys.Any(k => string.Equals(pk, k, StringComparison.OrdinalIgnoreCase))).ToList();
+                    if (used.Count == 0) return;
+                    throw new ArgumentException(
+                        $"{string.Join(", ", used)} needs '{endpoint}': it picks the connection site on the shape the connector attaches to. "
+                        + $"Add --prop {endpoint}=/slide[{cxnSlideNum}]/shape[N], or drop {string.Join(", ", used)}.");
+                }
+                RequireEndpoint("from", ["from", "startShape"], ["fromIdx", "startIdx", "fromSide", "startSide"]);
+                RequireEndpoint("to", ["to", "endShape"], ["toIdx", "endIdx", "toSide", "endSide"]);
+
                 if (properties.TryGetValue("startshape", out var startId) || properties.TryGetValue("startShape", out startId)
                     || properties.TryGetValue("from", out startId))
                 {

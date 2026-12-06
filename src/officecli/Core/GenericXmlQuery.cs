@@ -350,6 +350,14 @@ internal static class GenericXmlQuery
         if (string.IsNullOrEmpty(nsUri) || string.IsNullOrEmpty(prefix))
             return false;
 
+        // An on/off element (w:b, w:i, w:cs, w:kinsoku, …) takes a boolean and
+        // nothing else. The SDK's typed binding is lenient and would carry any
+        // string into w:val, giving a document the schema rejects; refuse the
+        // value here with the message the curated boolean properties use.
+        if (IsOnOffTyped(parent, key) && !IsBooleanToken(value))
+            throw new ArgumentException(
+                $"Invalid boolean value: '{value}'. Expected true/false, yes/no, 1/0, or on/off.");
+
         try
         {
             // Normalize boolean inputs to OOXML canonical "1"/"0" for typed
@@ -453,6 +461,32 @@ internal static class GenericXmlQuery
             // Probe failure → preserve original (best-effort normalization).
         }
         return value;
+    }
+
+    private static bool IsBooleanToken(string value) => value.Trim().ToLowerInvariant()
+        is "1" or "true" or "on" or "yes" or "0" or "false" or "off" or "no";
+
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075",
+        Justification = "Probing for SDK-generated 'Val' property type. Same justification as TryCreateTypedChild.")]
+    private static bool IsOnOffTyped(OpenXmlElement parent, string key)
+    {
+        var nsUri = parent.NamespaceUri;
+        var prefix = parent.Prefix;
+        if (string.IsNullOrEmpty(nsUri) || string.IsNullOrEmpty(prefix)) return false;
+        // The key becomes an element name below; anything that is not a plain
+        // name cannot be an on/off element.
+        if (key.Length == 0 || !key.All(c => char.IsLetterOrDigit(c) || c == '_')) return false;
+        try
+        {
+            var tempElement = parent.CloneNode(false);
+            tempElement.InnerXml = $"<{prefix}:{key} xmlns:{prefix}=\"{nsUri}\" {prefix}:val=\"1\"/>";
+            var newChild = tempElement.FirstChild;
+            if (newChild is null or OpenXmlUnknownElement) return false;
+            var valProp = newChild.GetType().GetProperty("Val");
+            if (valProp == null) return false;
+            return (Nullable.GetUnderlyingType(valProp.PropertyType) ?? valProp.PropertyType).Name == "OnOffValue";
+        }
+        catch { return false; }
     }
 
     // Build a candidate child via SDK InnerXml parse, return it only if the
