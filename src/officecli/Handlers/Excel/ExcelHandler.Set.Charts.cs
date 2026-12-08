@@ -1,11 +1,13 @@
 // Copyright 2026 OfficeCLI (https://OfficeCLI.AI)
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
 using System.Text.RegularExpressions;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Spreadsheet;
 using OfficeCli.Core;
+using C = DocumentFormat.OpenXml.Drawing.Charts;
 
 namespace OfficeCli.Handlers;
 
@@ -66,6 +68,10 @@ public partial class ExcelHandler
                 ? u[seriesPrefix.Length..]
                 : u).ToList();
 
+        var categoryUpdates = chartInfo.StandardPart is { } standardPart
+            ? PrepareSeriesCategoryUpdates(standardPart, worksheet, chartProps)
+            : [];
+
         // Chart-level position/size Set — TwoCellAnchor mutation. Skip for series
         // sub-paths (series don't have their own position). Accepts x/y/width/height
         // in the same units as OLE Set and chart Add.
@@ -90,7 +96,19 @@ public partial class ExcelHandler
 
         if (chartInfo.StandardPart != null)
         {
+            if (categoryUpdates.Count > 0)
+            {
+                var categoryKeys = categoryUpdates.Select(update => update.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                chartProps = chartProps.Where(kv => !categoryKeys.Contains(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+            }
             var unsup = ChartHelper.SetChartProperties(chartInfo.StandardPart, chartProps);
+            foreach (var (_, series, categories) in categoryUpdates)
+            {
+                if (series.GetFirstChild<C.CategoryAxisData>() is { } oldCategories)
+                    series.ReplaceChild(categories, oldCategories);
+                else
+                    series.GetFirstChild<C.Values>()!.InsertBeforeSelf(categories);
+            }
             chartInfo.StandardPart.ChartSpace?.Save();
             return UnprefixSeries(unsup);
         }
@@ -103,6 +121,108 @@ public partial class ExcelHandler
         {
             return chartProps.Keys.ToList();
         }
+    }
+
+    private static readonly Regex SeriesCategoryRangePattern = new(
+        @"\A(?:(?<sheet>'(?:[^']|'')+'|[^'!]+)!)?(?<first>\$?[A-Za-z]{1,3}\$?[0-9]{1,7})(?::(?<last>\$?[A-Za-z]{1,3}\$?[0-9]{1,7}))?\z");
+
+    private List<(string Key, OpenXmlCompositeElement Series, C.CategoryAxisData Categories)> PrepareSeriesCategoryUpdates(
+        ChartPart chartPart, WorksheetPart chartSheet, Dictionary<string, string> chartProps)
+    {
+        var updates = new List<(string, OpenXmlCompositeElement, C.CategoryAxisData)>();
+        var categoryProps = chartProps.Where(kv => kv.Key.EndsWith(".categories", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (categoryProps.Count == 0) return updates;
+
+        var plotArea = chartPart.ChartSpace?.GetFirstChild<C.Chart>()?.GetFirstChild<C.PlotArea>();
+        if (plotArea == null) return updates;
+        var series = plotArea.Descendants<OpenXmlCompositeElement>().Where(e => e.LocalName == "ser").ToList();
+        var worksheets = GetWorksheets();
+        var sheetContext = new Dictionary<string, (SheetData, FormulaEvaluator, Dictionary<string, Cell>)>(StringComparer.OrdinalIgnoreCase);
+
+        // Build every replacement before editing the chart, so an invalid range
+        // cannot partially replace an earlier series in this command.
+        foreach (var (key, value) in categoryProps)
+        {
+            if (!ChartHelper.TryParseSeriesDottedKey(key, out var index, out var prop) || prop != "categories" || index > series.Count)
+                continue;
+            var target = series[index - 1];
+            var current = target.GetFirstChild<C.CategoryAxisData>();
+            if (target is C.ScatterChartSeries or C.BubbleChartSeries || (current == null && target.GetFirstChild<C.Values>() == null))
+                continue;
+
+            var formula = ResolveSeriesCategoryFormula(key, value, chartSheet, worksheets);
+            var labels = ResolveChartRangeCells(formula, worksheets, sheetContext)
+                ?? throw new CliException($"{key}: unable to read categories range '{value}'.") { Code = "invalid_value" };
+            updates.Add((key, target, BuildSeriesCategoryData(current, formula, labels)));
+        }
+
+        if (updates.Count > 0)
+        {
+            // These shared setter cases can detach a planned series or change
+            // what its one-based position refers to. Refuse before any write.
+            foreach (var (key, value) in chartProps)
+            {
+                var changesSeries = key.ToLowerInvariant() switch
+                {
+                    "combotypes" or "combo.types" or "referenceline" or "refline" or "targetline" => true,
+                    "secondaryaxis" or "secondary" => !string.IsNullOrWhiteSpace(value)
+                        && !value.Equals("false", StringComparison.OrdinalIgnoreCase)
+                        && !value.Equals("none", StringComparison.OrdinalIgnoreCase),
+                    "data" => ChartHelper.ParseSeriesData(new Dictionary<string, string> { ["data"] = value }).Count != series.Count,
+                    _ => false,
+                };
+                if (changesSeries)
+                    throw new CliException($"{key}: change the chart series structure first, then set the category range in a separate command.")
+                    { Code = "invalid_value" };
+            }
+        }
+        return updates;
+    }
+
+    private static string ResolveSeriesCategoryFormula(string key, string value, WorksheetPart chartSheet,
+        List<(string Name, WorksheetPart Part)> worksheets)
+    {
+        var match = SeriesCategoryRangePattern.Match(value.Trim());
+        if (!match.Success)
+            throw new CliException($"{key}: expected a single row or column cell range (e.g. Sheet1!A2:A5).") { Code = "invalid_value" };
+
+        var sheet = match.Groups["sheet"].Value;
+        if (sheet.StartsWith('\'')) sheet = sheet[1..^1].Replace("''", "'");
+        var worksheet = sheet.Length == 0
+            ? worksheets.FirstOrDefault(w => w.Part == chartSheet)
+            : worksheets.FirstOrDefault(w => string.Equals(w.Name, sheet, StringComparison.OrdinalIgnoreCase));
+        if (worksheet.Part == null)
+            throw new CliException($"{key}: worksheet '{sheet}' not found.") { Code = "not_found" };
+
+        var (firstCol, firstRow) = ParseCellReference(match.Groups["first"].Value.Replace("$", ""));
+        var (lastCol, lastRow) = match.Groups["last"].Success
+            ? ParseCellReference(match.Groups["last"].Value.Replace("$", ""))
+            : (firstCol, firstRow);
+        if ((firstCol != lastCol && firstRow != lastRow) || firstRow > lastRow || ColumnNameToIndex(firstCol) > ColumnNameToIndex(lastCol))
+            throw new CliException($"{key}: expected a single row or column cell range.") { Code = "invalid_value" };
+
+        return $"{ModernFunctionQualifier.QuoteSheetNameForRef(worksheet.Name)}!${firstCol}${firstRow}:${lastCol}${lastRow}";
+    }
+
+    private static C.CategoryAxisData BuildSeriesCategoryData(C.CategoryAxisData? current, string formula, List<string> labels)
+    {
+        var numberRef = current?.GetFirstChild<C.NumberReference>();
+        var numberLiteral = current?.GetFirstChild<C.NumberLiteral>();
+        // Keep the original numeric/date axis representation and formatting
+        // when the replacement range still contains numeric categories.
+        if ((numberRef != null || numberLiteral != null) && labels.All(label =>
+            label.Length == 0 || (double.TryParse(label, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && double.IsFinite(number))))
+        {
+            var format = numberRef?.NumberingCache?.FormatCode?.Text ?? numberLiteral?.FormatCode?.Text ?? "General";
+            var cache = new C.NumberingCache(new C.FormatCode(format), new C.PointCount { Val = (uint)labels.Count });
+            for (int i = 0; i < labels.Count; i++)
+                if (labels[i].Length != 0)
+                    cache.AppendChild(new C.NumericPoint(new C.NumericValue(labels[i])) { Index = (uint)i });
+            return new C.CategoryAxisData(new C.NumberReference(new C.Formula(formula), cache));
+        }
+
+        var stringCache = ChartHelper.BuildStringCacheFromLabels(labels);
+        return new C.CategoryAxisData(new C.StringReference(new C.Formula(formula), stringCache));
     }
 
     private List<string> SetCellRunByPath(Match m, WorksheetPart worksheet, Dictionary<string, string> properties)
