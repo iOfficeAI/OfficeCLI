@@ -31,7 +31,7 @@
       "add": true,
       "set": false,
       "get": false,
-      "description": "worksheet cell range that sources the chart's series; Add-time only. First column is taken as categories unless an explicit categories= is supplied, in which case every column becomes a series. xlsx-only: pptx/docx charts embed their data and have no host worksheet to reference.",
+      "description": "worksheet cell range that sources the chart's series; Add-time only. First column is taken as categories unless an explicit categories= is supplied, in which case every column becomes a series. A values column whose cells are all text is refused with an error naming the column rather than plotted as a series of zeros; a text cell inside an otherwise numeric column is treated like an empty cell, so it is omitted under dispBlanksAs=gap. xlsx-only: pptx/docx charts embed their data and have no host worksheet to reference.",
       "examples": [
         "--prop dataRange=Sheet1!B2:C5",
         "--prop dataRange=Sheet1!B2:C5 --prop categories=Sheet1!A2:A5"
