@@ -30,6 +30,16 @@
   "exports": {
     ".": "./lib/install-binary.js"
   },
+  "optionalDependencies": {
+    "@officecli/officecli-darwin-arm64": "1.0.123",
+    "@officecli/officecli-darwin-x64": "1.0.123",
+    "@officecli/officecli-linux-x64": "1.0.123",
+    "@officecli/officecli-linux-arm64": "1.0.123",
+    "@officecli/officecli-linux-x64-musl": "1.0.123",
+    "@officecli/officecli-linux-arm64-musl": "1.0.123",
+    "@officecli/officecli-win32-x64": "1.0.123",
+    "@officecli/officecli-win32-arm64": "1.0.123"
+  },
   "scripts": {
     "postinstall": "node install.js"
   },
