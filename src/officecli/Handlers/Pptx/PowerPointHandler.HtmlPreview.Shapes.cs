@@ -3188,6 +3188,9 @@ public partial class PowerPointHandler
     // RR5: locate the OLE preview blip (any a:blip with an r:embed under the
     // graphicFrame — covers p:oleObj/p:pic and the mc:Fallback variant) and
     // return its image bytes as a data-uri, or null when none is present.
+    // A preview a browser cannot draw (EMF/WMF/TIFF — what Visio and equation
+    // objects usually carry) is skipped, so the caller falls back to the
+    // labelled "OLE: {progId}" box instead of an <img> that renders nothing.
     private static string? TryExtractOlePreviewDataUri(GraphicFrame gf, OpenXmlPart slidePart)
     {
         const string rNs = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -3198,11 +3201,12 @@ public partial class PowerPointHandler
             try
             {
                 var imgPart = slidePart.GetPartById(embedId!);
+                var contentType = SanitizeContentType(imgPart.ContentType ?? "image/png");
+                if (HtmlPreviewHelper.UndecodableImageLabel(contentType) != null) continue;
                 using var stream = imgPart.GetStream();
                 using var ms = new MemoryStream();
                 stream.CopyTo(ms);
                 var base64 = Convert.ToBase64String(ms.ToArray());
-                var contentType = SanitizeContentType(imgPart.ContentType ?? "image/png");
                 return $"data:{contentType};base64,{base64}";
             }
             catch { /* unresolved rel — try the next blip */ }

@@ -69,7 +69,7 @@ internal static class HtmlPreviewHelper
     /// (no cross-platform decoder/transcoder is available, so even though TIFF is a
     /// raster format it degrades to a placeholder like the metafiles).
     /// </summary>
-    private static string? UndecodableImageLabel(string contentType)
+    internal static string? UndecodableImageLabel(string contentType)
     {
         if (contentType.IndexOf("emf", StringComparison.OrdinalIgnoreCase) >= 0)
             return "EMF";
