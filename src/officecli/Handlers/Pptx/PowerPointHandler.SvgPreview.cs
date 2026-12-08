@@ -420,7 +420,7 @@ public partial class PowerPointHandler
         {
             // Already rendered via CustomGeometry path above
         }
-        else if (presetName is "flowChartConnector" or "flowChartOffpageConnector" or "smileyFace" or "smiley")
+        else if (presetName is "flowChartConnector" or "smileyFace" or "smiley")
         {
             sb.Append($"<ellipse cx=\"{w / 2:0.##}\" cy=\"{h / 2:0.##}\" rx=\"{w / 2:0.##}\" ry=\"{h / 2:0.##}\" {fsStr}/>");
         }
@@ -1551,7 +1551,8 @@ public partial class PowerPointHandler
             "flowChartDisplay" => BuildDisplayPath(w, h),
             "flowChartPunchedCard" => $"{w * 0.12:0.##},0 {w:0.##},0 {w:0.##},{h:0.##} 0,{h:0.##} 0,{h * 0.15:0.##}",
             "flowChartPunchedTape" => BuildDocumentPath(w, h),
-            "flowChartConnector" or "flowChartOffpageConnector" => null, // ellipse handled separately
+            "flowChartConnector" => null, // The ellipse is handled separately.
+            "flowChartOffpageConnector" => $"0,0 {w:0.##},0 {w:0.##},{h * 0.8:0.##} {w / 2:0.##},{h:0.##} 0,{h * 0.8:0.##}",
 
             // Snip rectangles
             "snip1Rect" => $"0,0 {w * 0.92:0.##},0 {w:0.##},{h * 0.08:0.##} {w:0.##},{h:0.##} 0,{h:0.##}",
