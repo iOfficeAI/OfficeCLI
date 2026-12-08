@@ -64,6 +64,31 @@ public partial class PowerPointHandler
 
     // ==================== OLE Object Reading ====================
     //
+    /// <summary>
+    /// Locate the OLE object's preview thumbnail part: PowerPoint stores the
+    /// rendering of the object as a blip on an inner p:pic (inside p:oleObj,
+    /// or in the mc:Fallback variant around the graphicFrame), so the image
+    /// part the blip's r:embed points at is the thumbnail the host draws.
+    /// The walk is scoped to this graphicFrame, so a sibling picture on the
+    /// same slide is never taken for the object's own preview. Returns null
+    /// when the object carries no preview at all.
+    /// </summary>
+    private static OpenXmlPart? FindOlePreviewPart(GraphicFrame gf, OpenXmlPart slidePart)
+    {
+        const string rNs = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        foreach (var blip in gf.Descendants().Where(d => d.LocalName == "blip"))
+        {
+            var embedId = blip.GetAttribute("embed", rNs).Value;
+            if (string.IsNullOrEmpty(embedId)) continue;
+            try
+            {
+                return slidePart.GetPartById(embedId!);
+            }
+            catch { /* unresolved rel — try the next blip */ }
+        }
+        return null;
+    }
+
     // Enumerate all OLE objects on a slide. PPTX wraps OLE in a
     // GraphicFrame whose GraphicData uri = "*/ole" contains a <p:oleObj>
     // element with progId + r:id. We walk descendants to catch both the
@@ -129,7 +154,8 @@ public partial class PowerPointHandler
                 {
                     var part = slidePart.GetPartById(relId);
                     if (part != null)
-                        OfficeCli.Core.OleHelper.PopulateFromPart(node, part, oleObj.ProgId?.Value);
+                        OfficeCli.Core.OleHelper.PopulateFromPart(
+                            node, part, oleObj.ProgId?.Value, FindOlePreviewPart(gf, slidePart));
                 }
                 catch
                 {

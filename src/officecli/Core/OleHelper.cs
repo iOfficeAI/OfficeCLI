@@ -417,8 +417,15 @@ internal static class OleHelper
     /// embedded part. Reads content type and byte length so consumers see
     /// the same shape regardless of whether the part was EmbeddedObject or
     /// EmbeddedPackage.
+    /// <paramref name="previewPart"/> is the OLE object's own preview
+    /// thumbnail — the image its host draws in place of the object — when the
+    /// format keeps one beside the payload. It is optional because the
+    /// relationship that carries it is spelled differently per format, so a
+    /// caller that has not located one leaves the two preview keys absent
+    /// rather than guessing.
     /// </summary>
-    public static void PopulateFromPart(DocumentNode node, OpenXmlPart part, string? progId = null)
+    public static void PopulateFromPart(
+        DocumentNode node, OpenXmlPart part, string? progId = null, OpenXmlPart? previewPart = null)
     {
         node.Type = "ole";
         node.Format["objectType"] = "ole";
@@ -444,6 +451,42 @@ internal static class OleHelper
         catch
         {
             // part stream may be transient during write; ignore
+        }
+
+        if (previewPart != null)
+            PopulatePreview(node, previewPart);
+    }
+
+    /// <summary>
+    /// Report the OLE object's preview thumbnail as <c>previewImage</c> (a
+    /// self-contained data URI) plus the MIME type that names what it is.
+    ///
+    /// CONSISTENCY(ole-preview-unconverted): the bytes are returned as stored.
+    /// A metafile preview (EMF/WMF) or TIFF is therefore reported with its own
+    /// content type rather than transcoded to PNG, because no cross-platform
+    /// rasterizer is available — the same limitation that makes the HTML
+    /// preview decline to inline those formats. <c>previewContentType</c> is
+    /// what tells a caller which of the two it received; the alternative
+    /// (omitting the preview) would hide it for exactly the Visio and equation
+    /// objects that carry one.
+    /// </summary>
+    private static void PopulatePreview(DocumentNode node, OpenXmlPart previewPart)
+    {
+        try
+        {
+            var contentType = previewPart.ContentType;
+            if (string.IsNullOrEmpty(contentType)) return;
+            using var s = previewPart.GetStream();
+            using var ms = new MemoryStream();
+            s.CopyTo(ms);
+            var bytes = ms.ToArray();
+            if (bytes.Length == 0) return;
+            node.Format["previewImage"] = $"data:{contentType};base64,{Convert.ToBase64String(bytes)}";
+            node.Format["previewContentType"] = contentType;
+        }
+        catch
+        {
+            // preview part unreadable — leave both keys absent
         }
     }
 
