@@ -431,7 +431,7 @@ public partial class ExcelHandler
             {
                 node.Format["type"] = "String";
             }
-            node.Format["evaluated"] = !string.IsNullOrEmpty(rawCached) || computedValue != null;
+            node.Format["evaluated"] = !string.IsNullOrEmpty(rawCached) || computedValue != null || HasEmptyStringCache(cell);
         }
         // Array formula readback — keys match Set input
         if (cell.CellFormula?.FormulaType?.Value == CellFormulaValues.Array)

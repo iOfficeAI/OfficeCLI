@@ -53,6 +53,18 @@ public partial class ExcelHandler
             : rst.Text?.Text
                 ?? string.Concat(rst.Elements<Run>().Select(r => r.Text?.Text ?? ""));
 
+    /// <summary>
+    /// True when a formula cell's cached result is the empty string
+    /// (<c>t="str"</c> with an empty <c>&lt;v&gt;</c>). That is a value the
+    /// writer computed, unlike a missing <c>&lt;v&gt;</c>, which means the
+    /// formula was never calculated.
+    /// </summary>
+    internal static bool HasEmptyStringCache(Cell cell) =>
+        cell.CellFormula != null
+        && cell.DataType?.Value == CellValues.String
+        && cell.CellValue != null
+        && string.IsNullOrEmpty(cell.CellValue.Text);
+
     private string GetCellDisplayValue(Cell cell, Core.FormulaEvaluator? evaluator = null)
     {
         if (cell.DataType?.Value == CellValues.InlineString)
@@ -104,6 +116,12 @@ public partial class ExcelHandler
                 if (report.Status == Core.EvalReportStatus.Error)
                     return report.Result!.ErrorValue!;
             }
+            // A t="str" cell with an empty <v></v> holds a real cached result:
+            // the formula evaluated to "" (Excel and Google Sheets both write
+            // this for IF(...,"") branches). Surface it as blank, not as the
+            // sentinel, when the evaluator cannot do better.
+            if (HasEmptyStringCache(cell))
+                return "";
             // Sentinel form #OCLI_NOTEVAL! (no formula tail) — OCLI_ prefix
             // keeps us out of Excel's reserved #XXX! error-code namespace
             // (#REF!, #VALUE!, …, and future #CALC!/#SPILL!). The formula

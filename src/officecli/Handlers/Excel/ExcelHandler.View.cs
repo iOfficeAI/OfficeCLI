@@ -646,7 +646,7 @@ public partial class ExcelHandler
                         // The three share the same ShouldScan gate so
                         // --type content covers all of them.
                         var rawCached = cell.CellValue?.Text;
-                        var hasCache = !string.IsNullOrEmpty(rawCached);
+                        var hasCache = !string.IsNullOrEmpty(rawCached) || HasEmptyStringCache(cell);
                         var missingSheet = FormulaReferencesMissingSheet(fText);
                         var report = evaluator.EvaluateForReport(fText);
                         string? computed = null;
