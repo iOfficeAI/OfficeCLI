@@ -392,7 +392,11 @@ public partial class PowerPointHandler
                         }
                         else
                         {
-                            if (effectList == null) effectList = tblPr.AppendChild(new Drawing.EffectList());
+                            if (effectList == null)
+                            {
+                                effectList = new Drawing.EffectList();
+                                tblPr.AddChild(effectList, throwOnError: true);
+                            }
                             effectList.RemoveAllChildren<Drawing.OuterShadow>();
                             var shadow = OfficeCli.Core.DrawingEffectsHelper.BuildOuterShadow(value, BuildColorElement);
                             DrawingEffectsHelper.InsertEffectInSchemaOrder(effectList, shadow);
@@ -415,7 +419,11 @@ public partial class PowerPointHandler
                         }
                         else
                         {
-                            if (effectList == null) effectList = tblPr.AppendChild(new Drawing.EffectList());
+                            if (effectList == null)
+                            {
+                                effectList = new Drawing.EffectList();
+                                tblPr.AddChild(effectList, throwOnError: true);
+                            }
                             effectList.RemoveAllChildren<Drawing.Glow>();
                             var glow = OfficeCli.Core.DrawingEffectsHelper.BuildGlow(value, BuildColorElement);
                             DrawingEffectsHelper.InsertEffectInSchemaOrder(effectList, glow);

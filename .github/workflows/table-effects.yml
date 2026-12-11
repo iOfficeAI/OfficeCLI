@@ -1,0 +1,35 @@
+name: PPTX table effects
+
+on:
+  push:
+    paths:
+      - 'src/officecli/**'
+      - 'schemas/**'
+      - 'tests/regression/table_effects.py'
+      - '.github/workflows/table-effects.yml'
+  pull_request:
+    paths:
+      - 'src/officecli/**'
+      - 'schemas/**'
+      - 'tests/regression/table_effects.py'
+      - '.github/workflows/table-effects.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build OfficeCLI
+        run: dotnet publish src/officecli/officecli.csproj -c Release -r linux-x64 -o "$RUNNER_TEMP/officecli" --nologo
+      - name: Verify table effects preserve valid OOXML and table contents
+        run: python3 tests/regression/table_effects.py "$RUNNER_TEMP/officecli/officecli"
