@@ -376,19 +376,24 @@ public partial class WordHandler
             foreach (var blip in element.Descendants<A.Blip>())
             {
                 var embedId = blip.Embed?.Value;
-                if (!string.IsNullOrEmpty(embedId))
+                if (string.IsNullOrEmpty(embedId)) continue;
+
+                // BUG-R17(#679): relationship ids are scoped per PART. A blip living in
+                // word/header1.xml names a relationship in word/_rels/header1.xml.rels,
+                // which is a different relationship from the one carrying the same id in
+                // document.xml.rels. Resolving the id against MainDocumentPart and deleting
+                // there removed whatever happened to hold that id in the main part, so a
+                // header picture whose id matched the styles relationship took
+                // word/styles.xml out of the package. Resolve the owning part from the blip.
+                var pictureHost = ResolveHostPart(blip);
+
+                // The relationship belongs to pictureHost, and so does the question of
+                // whether it is still needed: a blip elsewhere in the package may carry
+                // the same id and name an entirely different relationship. Only blips in
+                // this part that still name this id after the removal keep it alive.
+                if (!AnyBlipUsesRelId(pictureHost, embedId, element))
                 {
-                    // Count how many times this embedId is referenced across body + headers + footers
-                    var refCount = mainPart2.Document!.Descendants<A.Blip>()
-                        .Count(b => b.Embed?.Value == embedId);
-                    foreach (var hp in mainPart2.HeaderParts)
-                        refCount += hp.Header?.Descendants<A.Blip>().Count(b => b.Embed?.Value == embedId) ?? 0;
-                    foreach (var fp in mainPart2.FooterParts)
-                        refCount += fp.Footer?.Descendants<A.Blip>().Count(b => b.Embed?.Value == embedId) ?? 0;
-                    if (refCount <= 1)
-                    {
-                        try { mainPart2.DeletePart(embedId); } catch { }
-                    }
+                    try { pictureHost.DeletePart(embedId); } catch { }
                 }
             }
 
@@ -877,18 +882,49 @@ public partial class WordHandler
             var embedId = blip.Embed?.Value;
             if (string.IsNullOrEmpty(embedId)) continue;
 
-            // Count references across body + all headers + all footers (excluding the part being deleted)
-            var refCount = mainPart.Document?.Descendants<A.Blip>().Count(b => b.Embed?.Value == embedId) ?? 0;
-            foreach (var hp in mainPart.HeaderParts.Where(p => p != ownerPart))
-                refCount += hp.Header?.Descendants<A.Blip>().Count(b => b.Embed?.Value == embedId) ?? 0;
-            foreach (var fp in mainPart.FooterParts.Where(p => p != ownerPart))
-                refCount += fp.Footer?.Descendants<A.Blip>().Count(b => b.Embed?.Value == embedId) ?? 0;
-
-            if (refCount == 0)
-            {
-                try { mainPart.DeletePart(embedId); } catch { }
-            }
+            // BUG-R17(#679): the relationship lives on ownerPart, and the id means nothing
+            // anywhere else. Deleting on mainPart removed whatever carried the same id in
+            // document.xml.rels — for a header picture colliding with the styles
+            // relationship, that was word/styles.xml. ownerPart is itself removed from
+            // the package right after this, so deleting its own relationship is the whole
+            // cleanup: media that another part still names keeps that part's relationship
+            // and survives, and media named nowhere else goes with the part it hung from.
+            try { ownerPart.DeletePart(embedId); } catch { }
         }
+    }
+
+    /// <summary>
+    /// Whether any blip in <paramref name="part"/> still names <paramref name="relId"/>,
+    /// ignoring the subtree being removed. Relationship ids are scoped to one part, so a
+    /// blip in another part carrying the same id says nothing about this relationship.
+    /// </summary>
+    private static bool AnyBlipUsesRelId(OpenXmlPart part, string relId, OpenXmlElement? excludedSubtree)
+    {
+        OpenXmlElement? root = part switch
+        {
+            MainDocumentPart m => m.Document,
+            HeaderPart h => h.Header,
+            FooterPart f => f.Footer,
+            FootnotesPart fn => fn.Footnotes,
+            EndnotesPart en => en.Endnotes,
+            WordprocessingCommentsPart c => c.Comments,
+            _ => null,
+        };
+        if (root == null) return false;
+        foreach (var blip in root.Descendants<A.Blip>())
+        {
+            if (blip.Embed?.Value != relId) continue;
+            if (excludedSubtree != null && IsInsideSubtree(blip, excludedSubtree)) continue;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool IsInsideSubtree(OpenXmlElement element, OpenXmlElement subtreeRoot)
+    {
+        for (OpenXmlElement? node = element; node != null; node = node.Parent)
+            if (ReferenceEquals(node, subtreeRoot)) return true;
+        return false;
     }
 
     // ---------------------------------------------------------------------
