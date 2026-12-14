@@ -53,6 +53,17 @@ public partial class ExcelHandler
             : rst.Text?.Text
                 ?? string.Concat(rst.Elements<Run>().Select(r => r.Text?.Text ?? ""));
 
+    /// <summary>
+    /// True for a formula cell whose cached result is the empty string:
+    /// <c>t="str"</c> with a <c>&lt;v&gt;</c> element that has no text. A cell
+    /// with no <c>&lt;v&gt;</c> at all was never calculated and is not this.
+    /// </summary>
+    internal static bool HasEmptyStringCache(Cell cell)
+        => cell.CellFormula != null
+           && cell.DataType?.Value == CellValues.String
+           && cell.CellValue != null
+           && string.IsNullOrEmpty(cell.CellValue.Text);
+
     private string GetCellDisplayValue(Cell cell, Core.FormulaEvaluator? evaluator = null)
     {
         if (cell.DataType?.Value == CellValues.InlineString)
@@ -92,11 +103,20 @@ public partial class ExcelHandler
             // that suppresses computedValue and reports evaluated=false —
             // view text must emit the sentinel to keep the two readbacks
             // (view text vs Format["evaluated"]) consistent.
+            //
+            // An empty <v> on a t="str" formula cell IS a cached result: the
+            // formula returned "" (what Excel and Google Sheets write for an
+            // IF(…,"") branch not taken). The evaluator still goes first, so
+            // a stale "" is replaced whenever we can compute the value; when
+            // we cannot, the cached "" is shown instead of the sentinel.
+            var emptyStringCached = HasEmptyStringCache(cell);
             if (FormulaReferencesMissingSheet(formulaText))
-                return "#OCLI_NOTEVAL!";
+                return emptyStringCached ? "" : "#OCLI_NOTEVAL!";
             if (evaluator != null)
             {
-                var report = evaluator.EvaluateForReport(formulaText);
+                // Pass the cell's own address so argument-less ROW()/COLUMN()
+                // resolve here as they do in BuildCellNode.
+                var report = evaluator.EvaluateForReport(formulaText, cell.CellReference?.Value);
                 if (report.Status == Core.EvalReportStatus.Evaluated)
                     return report.Result!.ToCellValueText();
                 // Error values (#DIV/0!, #VALUE!, …) surface directly so users
@@ -108,7 +128,7 @@ public partial class ExcelHandler
             // keeps us out of Excel's reserved #XXX! error-code namespace
             // (#REF!, #VALUE!, …, and future #CALC!/#SPILL!). The formula
             // text stays available via Format["formula"] and `view issues`.
-            return "#OCLI_NOTEVAL!";
+            return emptyStringCached ? "" : "#OCLI_NOTEVAL!";
         }
 
         // Apply number format to numeric cells (dates, percentages, etc.)

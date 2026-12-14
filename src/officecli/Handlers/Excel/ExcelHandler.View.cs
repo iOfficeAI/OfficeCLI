@@ -646,9 +646,10 @@ public partial class ExcelHandler
                         // The three share the same ShouldScan gate so
                         // --type content covers all of them.
                         var rawCached = cell.CellValue?.Text;
-                        var hasCache = !string.IsNullOrEmpty(rawCached);
+                        // An empty <v> on a t="str" formula cell is a cached "".
+                        var hasCache = !string.IsNullOrEmpty(rawCached) || HasEmptyStringCache(cell);
                         var missingSheet = FormulaReferencesMissingSheet(fText);
-                        var report = evaluator.EvaluateForReport(fText);
+                        var report = evaluator.EvaluateForReport(fText, cell.CellReference?.Value);
                         string? computed = null;
                         if (!missingSheet)
                         {
@@ -710,7 +711,7 @@ public partial class ExcelHandler
                             });
                         }
                         else if (hasCache && computed != null
-                            && !CachedComputedAgree(rawCached!, computed)
+                            && !CachedComputedAgree(rawCached ?? "", computed)
                             && ShouldScan(Core.IssueSubtypes.FormulaCacheStale))
                         {
                             issues.Add(new DocumentIssue
