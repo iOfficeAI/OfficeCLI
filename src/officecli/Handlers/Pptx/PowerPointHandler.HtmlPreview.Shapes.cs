@@ -568,6 +568,13 @@ public partial class PowerPointHandler
         var allowOverflow = wrapNone || explicitNoAutofit;
         var shapeClass = hasFillBg && !allowOverflow ? "shape has-fill" : "shape";
         if (!string.IsNullOrEmpty(textWarpAttr)) shapeClass += " text-warp";
+        // A spAutoFit shape has min-height + height:auto (above), and the text
+        // container's height:100% does not resolve against an auto height — it
+        // shrinks to the text, leaving the vertical anchor nothing to
+        // distribute. The class makes the shape a flex column whose text
+        // container fills the frame (see preview.css), so anchor="ctr"/"b"
+        // place the text as PowerPoint does while the box can still grow.
+        if (isSpAutoFit) shapeClass += " sp-autofit";
         if (allowOverflow) styles.Add("overflow:visible");
 
         // Open <a> wrapper for shape-level hyperlink (before the shape <div>)

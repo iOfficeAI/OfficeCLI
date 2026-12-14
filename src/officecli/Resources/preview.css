@@ -245,6 +245,12 @@ html.headless .page-counter { display: none !important; }
 .shape-text.valign-top { justify-content: flex-start; }
 .shape-text.valign-center { justify-content: center; }
 .shape-text.valign-bottom { justify-content: flex-end; }
+/* spAutoFit: the shape's height is auto (min-height = the stored frame), so a
+   height:100% text container collapses to its text and valign-center/bottom
+   have no free space to work with. Stretch the text container to the frame's
+   content box instead; it may still grow when the text is taller. */
+.shape.sp-autofit { display: flex; flex-direction: column; }
+.shape.sp-autofit > .shape-text { flex: 1 0 auto; height: auto; }
 /* anchorCtr="1": shrink-wrap paragraphs so align-items:center can center the
    text block horizontally (a width:100% .para would otherwise fill the frame). */
 .shape-text.anchor-ctr .para { width: auto; max-width: 100%; }
