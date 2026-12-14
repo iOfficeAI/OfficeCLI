@@ -5,7 +5,7 @@ description: Create, analyze, proofread, and modify Office documents (.docx, .xl
 
 # officecli
 
-AI-friendly CLI for .docx, .xlsx, .pptx. Single binary, no dependencies, no Office installation needed.
+Single binary, no dependencies, no Office installation needed.
 
 ## Install
 
@@ -37,26 +37,15 @@ Verify with `officecli --version`. If still not found after install, open a new 
 
 `officecli help` ≡ `officecli --help`, and `officecli <cmd> --help` ≡ `officecli help <cmd>` — same content.
 
-```bash
-officecli help                                  # All commands + global options + schema entry points
-officecli help docx                             # List all docx elements
-officecli help docx paragraph                   # Full schema: properties, aliases, examples, readbacks
-officecli help docx set paragraph               # Verb-filtered: only props usable with `set`
-officecli help docx paragraph --json            # Structured schema (machine-readable)
-```
 
-Format aliases: `word`→`docx`, `excel`→`xlsx`, `ppt`/`powerpoint`→`pptx`. Verbs: `add`, `set`, `get`, `query`, `remove`. MCP exposes the same schema via the single `command` string param: `{"command":"help docx paragraph"}` (not a structured `{"format":...,"type":...}` object — the MCP tool has exactly one param, `command`, and passes it through to the CLI verbatim).
+
+MCP exposes the same schema via the single `command` string param: `{"command":"help docx paragraph"}` (not a structured `{"format":...,"type":...}` object — the MCP tool has exactly one param, `command`, and passes it through to the CLI verbatim).
 
 ---
 
 ## Performance: Resident Mode
 
-**Every command auto-starts a resident on first access** (60s idle timeout) — file-lock conflicts are automatically avoided. Explicit `open`/`close` is still recommended for longer sessions (12min idle):
-```bash
-officecli open report.docx       # explicitly keep in memory
-officecli set report.docx ...    # no file I/O overhead
-officecli close report.docx      # save and release
-```
+**Every command auto-starts a resident on first access** (60s idle timeout) — file-lock conflicts are automatically avoided. Explicit `open`/`close` is still recommended for longer sessions (12min idle).
 
 Opt out of auto-start: `OFFICECLI_NO_AUTO_RESIDENT=1`.
 
@@ -91,48 +80,25 @@ officecli set data.xlsx /Sheet1/A2 --prop value="Alice"
 
 ## L1: Create, Read & Inspect
 
-```bash
-officecli create <file>               # Create blank .docx/.xlsx/.pptx (type from extension)
-officecli view <file> <mode>          # outline | stats | issues | text | annotated | html
-officecli get <file> <path> --depth N # Get a node and its children [--json]
-officecli query <file> <selector>     # CSS-like query
-officecli validate <file>             # Validate against OpenXML schema
-```
+
 
 ### view modes
 
-| Mode | Description | Useful flags |
-|------|-------------|-------------|
-| `outline` | Document structure | |
-| `stats` | Statistics (pages, words, shapes) | |
-| `issues` | Formatting/content/structure problems | `--type format\|content\|structure`, `--limit N` |
-| `text` | Plain text extraction | `--start N --end N`, `--max-lines N` |
-| `annotated` | Text with formatting annotations | |
-| `html` | Static HTML snapshot — same renderer as `watch`, no server needed | `--browser`, `--page N` (docx), `--start N --end N` (pptx) |
-| `screenshot` / `svg` / `pdf` / `forms` | PNG via headless browser / SVG (pptx slide) / PDF via exporter plugin / form-fields JSON via format-handler plugin | `-o`, `--screenshot-width/-height`, pptx `--grid N` |
+Run `officecli help view` for the current modes and flags.
 
 Use `view html` for one-shot snapshots (CI artifacts, archival, diffing); use `watch` when you need live refresh or browser-side click-to-select.
 
 ### get
 
-Any XML path via element localName. Use `--depth N` to expand children. Add `--json` for structured output. Default text output is grep-friendly: `path (type) "text" key=val key=val ...`
+Default text output is grep-friendly: `path (type) "text" key=val key=val ...`
 
-```bash
-officecli get report.docx '/body/p[3]' --depth 2 --json
-officecli get slides.pptx '/slide[1]' --depth 1          # list all shapes on slide 1
-officecli get data.xlsx '/Sheet1/B2' --json
-```
+
 
 ### Stable ID Addressing
 
 Elements with stable IDs return `@attr=value` paths instead of positional indices. Prefer these in multi-step workflows — positional indices shift on insert/delete, stable IDs do not.
 
-```
-/slide[1]/shape[@id=550950021]                    # PPT shape
-/slide[1]/table[@id=1388430425]/tr[1]/tc[2]       # PPT table
-/body/p[@paraId=1A2B3C4D]                         # Word paragraph
-/comments/comment[@commentId=1]                    # Word comment
-```
+
 
 PPT also accepts `@name=` (e.g. `shape[@name=Title 1]`), with morph `!!` prefix awareness. Elements without stable IDs (slide, run, tr/tc, row) fall back to positional indices.
 
@@ -140,10 +106,7 @@ PPT also accepts `@name=` (e.g. `shape[@name=Title 1]`), with morph `!!` prefix 
 
 CSS-like selectors: `[attr=value]`, `[attr!=value]`, `[attr~=text]`, `[attr>=value]`, `[attr<=value]`, `:contains("text")`, `:empty`, `:has(formula)`, `:no-alt`. Boolean `and`/`or` supported across `query`/`set`/`remove`: `cell[value>5000 or value<100]`, `cell[(type=Number or type=Date) and value>0]`. Excel row-by-column-name: `Sheet1!row[Salary>5000]`. `set` accepts selectors and Excel-native paths (parity with `get`/`query`). Bare unscoped selectors rejected on `set`/`remove`.
 
-```bash
-officecli query report.docx 'paragraph[style=Normal] > run[font!=Arial]'
-officecli query slides.pptx 'shape[fill=FF0000]'
-```
+
 
 ---
 
@@ -151,19 +114,13 @@ officecli query slides.pptx 'shape[fill=FF0000]'
 
 Live HTML preview that auto-refreshes on every file change. Browsers can click / shift-click / box-drag to select shapes; the CLI can read the current browser selection and act on it.
 
-```bash
-officecli watch <file> [--port N]      # Start preview server (default port 26315)
-officecli unwatch <file>               # Stop
-officecli goto <file> <path>           # Scroll watching browser(s) to element (docx: p / table / tr / tc)
-```
+Run `officecli help` and `officecli help watch` for `watch`/`unwatch`/`goto` syntax; default port 26315.
 
 Open the printed `http://localhost:N` URL. Click to select; shift/cmd/ctrl+click to multi-select; drag from empty space to box-select. PPT/Word use blue outline; Excel uses native-style green selection (double-click cell to edit inline; drag a chart to reposition).
 
 ### `get <file> selected` — read what the user clicked
 
-```bash
-officecli get <file> selected [--json]
-```
+
 
 Returns DocumentNodes for whatever is currently selected. Empty result if nothing selected. Exit code != 0 if no watch is running.
 
@@ -199,9 +156,7 @@ Props: `find` (literal or regex when `regex=true`; raw form `find='r"[abc]"'`), 
 
 ### set — modify properties
 
-```bash
-officecli set <file> <path> --prop key=value [--prop ...]
-```
+
 
 **Any XML attribute is settable** via element path (found via `get --depth N`) — even attributes not currently present. Without `find=`, `set` applies format to the entire element.
 
@@ -246,13 +201,7 @@ officecli set slides.pptx / --find draft --replace final
 
 ### add — add elements or clone
 
-```bash
-officecli add <file> <parent> --type <type> [--prop ...]
-officecli add <file> <parent> --type <type> --after <path> [--prop ...]   # insert after anchor
-officecli add <file> <parent> --type <type> --before <path> [--prop ...]  # insert before anchor
-officecli add <file> <parent> --type <type> --index N [--prop ...]        # 0-based position (legacy)
-officecli add <file> <parent> --from <path>                               # clone existing element
-```
+
 
 `--after`, `--before`, `--index` are mutually exclusive. No position flag = append to end.
 
@@ -345,11 +294,7 @@ Supports: `add`, `set`, `get`, `query`, `remove`, `move`, `swap`, `view`, `raw`,
 
 Use when L2 cannot express what you need. No xmlns declarations needed — prefixes auto-registered.
 
-```bash
-officecli raw <file> <part>                          # view raw XML
-officecli raw-set <file> <part> --xpath "..." --action replace --xml '<w:p>...</w:p>'
-officecli add-part <file> <parent>                   # create new document part (returns rId)
-```
+
 
 `raw-set` actions: `append`, `prepend`, `insertbefore`, `insertafter`, `replace`, `remove`, `setattr`. Run `officecli help <format> raw` for available parts.
 
@@ -363,7 +308,7 @@ officecli add-part <file> <parent>                   # create new document part 
 | Unquoted `[N]` paths in zsh/bash | Always quote: `'/slide[1]'` or `"/slide[1]"` (shell glob-expands brackets) |
 | PPT `shape[1]` for content | `shape[1]` is typically the title placeholder. Use `shape[2]+` for content shapes |
 | `/shape[myname]` | Name indexing not supported. Use numeric index or `@name=` (PPT only) |
-| Guessing property names | Run `officecli help <format> <element>` to see exact names |
+
 | Modifying an open file | Close the file in PowerPoint/WPS first |
 | `\n` in shell strings | Use `\\n` for newlines in `--prop text="..."` |
 | `$` in shell text | `--prop text="$15M"` strips `$15`. Use single quotes: `--prop text='$15M'`, or heredoc batch |
@@ -404,7 +349,7 @@ officecli add-part <file> <parent>                   # create new document part 
 | `financial-model` | Financial models, scenarios, projections. NOT for general data analysis (route those to `excel`) |
 | `data-dashboard` | CSV/tabular data → KPI / analytics / executive dashboards with charts and sparklines. NOT for raw data tracking (route those to `excel`) |
 
-Example: a fundraising deck task → `officecli load_skill pitch-deck` → use the printed rules.
+
 
 ---
 
@@ -414,4 +359,4 @@ Example: a fundraising deck task → `officecli load_skill pitch-deck` → use t
 - `--index` is **0-based** (array convention): `--index 0` = first position
 - **Excel exception**: for `add --type row` and `add --type col`, `--index N` is **1-based** (matches OOXML RowIndex / column letter index). `--index 5` inserts at row 5 / column 5.
 - After modifications, verify with `validate` and/or `view issues`
-- **When unsure**, run `officecli help <format> <element>` instead of guessing
+
