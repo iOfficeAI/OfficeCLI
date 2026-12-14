@@ -23,14 +23,21 @@
         // requested resolution regardless of the slide's physical size. Interactive
         // and multi-slide views only ever shrink to fit.
         const fill = headless && slides.length === 1;
-        slides.forEach(slide => {
-            const notes = slide.closest('.slide-container')?.querySelector('.slide-notes');
-            const designW = slide.offsetWidth;
+        // Measure every slide before writing any style. A slide is sized by
+        // --slide-design-w/-h and never shrinks, so no write below can change
+        // another slide's box: the measurements are independent, and taking them
+        // up front keeps them from forcing one document layout per slide.
+        const measured = Array.from(slides, slide => ({
+            slide,
+            notes: slide.closest('.slide-container')?.querySelector('.slide-notes'),
+            designW: slide.offsetWidth,
+            designH: slide.offsetHeight,
+        }));
+        measured.forEach(({ slide, notes, designW, designH }) => {
             if (availW > 0 && (fill || designW > availW)) {
                 const s = availW / designW;
                 slide.style.transform = `scale(${s})`;
                 slide.style.transformOrigin = 'center top';
-                const designH = slide.offsetHeight;
                 slide.parentElement.style.height = (designH * s) + 'px';
                 slide.parentElement.style.width = (designW * s) + 'px';
                 if (notes) notes.style.width = (designW * s) + 'px';
