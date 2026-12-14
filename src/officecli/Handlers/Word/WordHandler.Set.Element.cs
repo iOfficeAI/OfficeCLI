@@ -508,7 +508,10 @@ public partial class WordHandler
                     var blip = drawingSrc?.Descendants<A.Blip>().FirstOrDefault();
                     if (blip != null)
                     {
-                        var mainPartImg = _doc.MainDocumentPart!;
+                        // The blip's ids belong to the part holding the run
+                        // (body, header, footer, …): look the old image up
+                        // there and put the new one there.
+                        var imgHost = ResolveHostPart(run);
                         var (wordImgStream, imgType) = OfficeCli.Core.ImageSource.Resolve(value);
                         using var wordImgDispose = wordImgStream;
 
@@ -517,15 +520,11 @@ public partial class WordHandler
                         // previous image was SVG, otherwise it would be
                         // orphaned in word/media/.
                         var oldEmbedId = blip.Embed?.Value;
-                        if (oldEmbedId != null)
-                        {
-                            try { mainPartImg.DeletePart(oldEmbedId); } catch { }
-                        }
+                        if (oldEmbedId != null && !IsRelationshipUsedOutside(imgHost, run, oldEmbedId))
+                            DeleteChildPartIf<ImagePart>(imgHost, oldEmbedId);
                         var oldSvgRelId = OfficeCli.Core.SvgImageHelper.GetSvgRelId(blip);
-                        if (oldSvgRelId != null)
-                        {
-                            try { mainPartImg.DeletePart(oldSvgRelId); } catch { }
-                        }
+                        if (oldSvgRelId != null && !IsRelationshipUsedOutside(imgHost, run, oldSvgRelId))
+                            DeleteChildPartIf<ImagePart>(imgHost, oldSvgRelId);
 
                         if (imgType == ImagePartType.Svg)
                         {
@@ -535,21 +534,21 @@ public partial class WordHandler
                             wordImgStream.CopyTo(svgBytes);
                             svgBytes.Position = 0;
 
-                            var svgPart = mainPartImg.AddImagePart(ImagePartType.Svg);
+                            var svgPart = AddImagePartTo(imgHost, ImagePartType.Svg);
                             svgPart.FeedData(svgBytes);
-                            var newSvgRelId = mainPartImg.GetIdOfPart(svgPart);
+                            var newSvgRelId = imgHost.GetIdOfPart(svgPart);
 
-                            var pngPart = mainPartImg.AddImagePart(ImagePartType.Png);
+                            var pngPart = AddImagePartTo(imgHost, ImagePartType.Png);
                             pngPart.FeedData(new MemoryStream(
                                 OfficeCli.Core.SvgImageHelper.TransparentPng1x1, writable: false));
-                            blip.Embed = mainPartImg.GetIdOfPart(pngPart);
+                            blip.Embed = imgHost.GetIdOfPart(pngPart);
                             OfficeCli.Core.SvgImageHelper.AppendSvgExtension(blip, newSvgRelId);
                         }
                         else
                         {
-                            var newImgPart = mainPartImg.AddImagePart(imgType);
+                            var newImgPart = AddImagePartTo(imgHost, imgType);
                             newImgPart.FeedData(wordImgStream);
-                            blip.Embed = mainPartImg.GetIdOfPart(newImgPart);
+                            blip.Embed = imgHost.GetIdOfPart(newImgPart);
                             // Drop the SVG extension if we replaced an SVG
                             // with a raster image; otherwise Word would
                             // keep rendering the stale SVG reference.
@@ -583,14 +582,14 @@ public partial class WordHandler
                     var ole = run.GetFirstChild<EmbeddedObject>();
                     if (ole != null)
                     {
-                        var mainOle = _doc.MainDocumentPart!;
+                        var mainOle = ResolveHostPart(run);
                         var oleEl = ole.Descendants().FirstOrDefault(e => e.LocalName == "OLEObject");
                         if (oleEl != null)
                         {
                             var relAttr = oleEl.GetAttributes().FirstOrDefault(a => a.LocalName == "id"
                                 && a.NamespaceUri == "http://schemas.openxmlformats.org/officeDocument/2006/relationships");
                             var oldRel = relAttr.Value;
-                            if (!string.IsNullOrEmpty(oldRel))
+                            if (!string.IsNullOrEmpty(oldRel) && !IsRelationshipUsedOutside(mainOle, run, oldRel))
                             {
                                 try { mainOle.DeletePart(oldRel); } catch { }
                             }
@@ -667,16 +666,15 @@ public partial class WordHandler
                         unsupported.Add(key);
                         break;
                     }
-                    var mainIcon = _doc.MainDocumentPart!;
+                    var mainIcon = ResolveHostPart(run);
                     var oldIconRelAttr = imagedata.GetAttributes().FirstOrDefault(a => a.LocalName == "id"
                         && a.NamespaceUri == "http://schemas.openxmlformats.org/officeDocument/2006/relationships");
-                    if (oldIconRelAttr.Value is string oldIconRel && !string.IsNullOrEmpty(oldIconRel))
-                    {
-                        try { mainIcon.DeletePart(oldIconRel); } catch { }
-                    }
+                    if (oldIconRelAttr.Value is string oldIconRel && !string.IsNullOrEmpty(oldIconRel)
+                        && !IsRelationshipUsedOutside(mainIcon, run, oldIconRel))
+                        DeleteChildPartIf<ImagePart>(mainIcon, oldIconRel);
                     var (iconStream, iconPartType) = OfficeCli.Core.ImageSource.Resolve(value);
                     using var iconDispose = iconStream;
-                    var newIconPart = mainIcon.AddImagePart(iconPartType);
+                    var newIconPart = AddImagePartTo(mainIcon, iconPartType);
                     newIconPart.FeedData(iconStream);
                     var newIconRel = mainIcon.GetIdOfPart(newIconPart);
                     imagedata.SetAttribute(new OpenXmlAttribute("r", "id",

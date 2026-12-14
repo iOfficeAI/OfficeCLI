@@ -187,8 +187,6 @@ public partial class WordHandler
                         r.Remove();
                     }
                 }
-                // Clean up ImageParts referenced only by this header
-                CleanupImageParts(mainPart, headerPart.Header?.Descendants<A.Blip>(), headerPart);
                 mainPart.DeletePart(headerPart);
             }
             else
@@ -206,8 +204,6 @@ public partial class WordHandler
                         r.Remove();
                     }
                 }
-                // Clean up ImageParts referenced only by this footer
-                CleanupImageParts(mainPart, footerPart.Footer?.Descendants<A.Blip>(), footerPart);
                 mainPart.DeletePart(footerPart);
             }
 
@@ -369,27 +365,23 @@ public partial class WordHandler
             if (enclosingDrawing != null) element = enclosingDrawing;
         }
 
-        // Clean up ImageParts referenced by any inline/anchor pictures in the element
+        // Clean up the parts and relationships the element is the last user of.
+        // A relationship id is scoped to the part that holds the element, so
+        // every lookup, reference count and delete below runs against that
+        // part (body, header, footer, footnotes, …) — never against the main
+        // document part by default. A header's rId1 and the body's rId1 are
+        // unrelated; resolving a header picture's id on the main part deleted
+        // whatever the body happened to keep under that id (styles.xml).
         var mainPart2 = _doc.MainDocumentPart;
         if (mainPart2 != null)
         {
-            foreach (var blip in element.Descendants<A.Blip>())
+            var hostPart = ResolveHostPart(element);
+
+            foreach (var embedId in element.Descendants<A.Blip>()
+                .Select(b => b.Embed?.Value).Where(id => !string.IsNullOrEmpty(id)).Distinct().ToList())
             {
-                var embedId = blip.Embed?.Value;
-                if (!string.IsNullOrEmpty(embedId))
-                {
-                    // Count how many times this embedId is referenced across body + headers + footers
-                    var refCount = mainPart2.Document!.Descendants<A.Blip>()
-                        .Count(b => b.Embed?.Value == embedId);
-                    foreach (var hp in mainPart2.HeaderParts)
-                        refCount += hp.Header?.Descendants<A.Blip>().Count(b => b.Embed?.Value == embedId) ?? 0;
-                    foreach (var fp in mainPart2.FooterParts)
-                        refCount += fp.Footer?.Descendants<A.Blip>().Count(b => b.Embed?.Value == embedId) ?? 0;
-                    if (refCount <= 1)
-                    {
-                        try { mainPart2.DeletePart(embedId); } catch { }
-                    }
-                }
+                if (IsRelationshipUsedOutside(hostPart, element, embedId!)) continue;
+                DeleteChildPartIf<ImagePart>(hostPart, embedId!);
             }
 
             // Clean up embedded-object and VML imagedata parts referenced by an
@@ -397,34 +389,23 @@ public partial class WordHandler
             // cleanup above. Without this, removing a Word OLE leaves both
             // the backing payload part (o:OLEObject r:id) and the custom icon
             // part (v:imagedata r:id) as orphans.
-            // BUG-R10-03: OLE inside a HeaderPart/FooterPart stores its rel
-            // on the header/footer part itself, so resolve the hosting part
-            // from the element's ancestor chain and delete from there.
             foreach (var embObj in element.Descendants<EmbeddedObject>())
             {
-                OpenXmlPart hostPart = mainPart2;
-                if (embObj.Ancestors<DocumentFormat.OpenXml.Wordprocessing.Header>().FirstOrDefault() is { } hdr)
-                    hostPart = (OpenXmlPart?)mainPart2.HeaderParts.FirstOrDefault(p => p.Header == hdr) ?? mainPart2;
-                else if (embObj.Ancestors<DocumentFormat.OpenXml.Wordprocessing.Footer>().FirstOrDefault() is { } ftr)
-                    hostPart = (OpenXmlPart?)mainPart2.FooterParts.FirstOrDefault(p => p.Footer == ftr) ?? mainPart2;
-
                 // v:imagedata r:id → icon ImagePart
                 foreach (var vimg in embObj.Descendants().Where(e => e.LocalName == "imagedata"))
                 {
                     var imgRid = vimg.GetAttributes().FirstOrDefault(a => a.LocalName == "id"
-                        && a.NamespaceUri == "http://schemas.openxmlformats.org/officeDocument/2006/relationships").Value;
-                    if (!string.IsNullOrEmpty(imgRid))
-                    {
-                        try { hostPart.DeletePart(imgRid); } catch { }
-                    }
+                        && a.NamespaceUri == RelationshipsNs).Value;
+                    if (!string.IsNullOrEmpty(imgRid) && !IsRelationshipUsedOutside(hostPart, element, imgRid))
+                        DeleteChildPartIf<ImagePart>(hostPart, imgRid);
                 }
 
                 // o:OLEObject r:id → backing embedded payload part
                 foreach (var oleEl in embObj.Descendants().Where(e => e.LocalName == "OLEObject"))
                 {
                     var oleRid = oleEl.GetAttributes().FirstOrDefault(a => a.LocalName == "id"
-                        && a.NamespaceUri == "http://schemas.openxmlformats.org/officeDocument/2006/relationships").Value;
-                    if (!string.IsNullOrEmpty(oleRid))
+                        && a.NamespaceUri == RelationshipsNs).Value;
+                    if (!string.IsNullOrEmpty(oleRid) && !IsRelationshipUsedOutside(hostPart, element, oleRid))
                     {
                         try { hostPart.DeletePart(oleRid); } catch { }
                     }
@@ -433,80 +414,31 @@ public partial class WordHandler
 
             // R40: clean up ChartParts referenced by chart drawings nested
             // inside the removed element. The /chart[N] path above already
-            // handles this for explicit chart removals; mirror the same
-            // reference-counted DeletePart here so removing a wrapping
-            // paragraph / run also drops the backing word/charts/chartN.xml.
-            foreach (var chartRef in element.Descendants<C.ChartReference>())
+            // handles this for explicit chart removals; mirror it here so
+            // removing a wrapping paragraph / run also drops the backing
+            // word/charts/chartN.xml — unless another drawing in the same
+            // part still points at it (unusual but legal).
+            foreach (var chartRid in element.Descendants<C.ChartReference>()
+                .Select(cr => cr.Id?.Value).Where(id => !string.IsNullOrEmpty(id)).Distinct().ToList())
             {
-                var chartRid = chartRef.Id?.Value;
-                if (string.IsNullOrEmpty(chartRid)) continue;
-                OpenXmlPart chartHost = mainPart2;
-                if (chartRef.Ancestors<DocumentFormat.OpenXml.Wordprocessing.Header>().FirstOrDefault() is { } chHdr)
-                    chartHost = (OpenXmlPart?)mainPart2.HeaderParts.FirstOrDefault(p => p.Header == chHdr) ?? mainPart2;
-                else if (chartRef.Ancestors<DocumentFormat.OpenXml.Wordprocessing.Footer>().FirstOrDefault() is { } chFtr)
-                    chartHost = (OpenXmlPart?)mainPart2.FooterParts.FirstOrDefault(p => p.Footer == chFtr) ?? mainPart2;
-                // Reference-count across body + headers + footers so a chart
-                // referenced by multiple drawings (unusual but legal) isn't
-                // dropped while a sibling drawing still points at it.
-                int chartRefCount = mainPart2.Document!.Descendants<C.ChartReference>()
-                    .Count(cr => cr.Id?.Value == chartRid);
-                foreach (var hp in mainPart2.HeaderParts)
-                    chartRefCount += hp.Header?.Descendants<C.ChartReference>().Count(cr => cr.Id?.Value == chartRid) ?? 0;
-                foreach (var fp in mainPart2.FooterParts)
-                    chartRefCount += fp.Footer?.Descendants<C.ChartReference>().Count(cr => cr.Id?.Value == chartRid) ?? 0;
-                if (chartRefCount <= 1)
-                {
-                    try { chartHost.DeletePart(chartRid); } catch { }
-                }
+                if (IsRelationshipUsedOutside(hostPart, element, chartRid!)) continue;
+                DeleteChildPartIf<ChartPart>(hostPart, chartRid!);
             }
 
             // BUG-R3-09: clean up dead HyperlinkRelationship entries.
             // Each w:hyperlink carries an r:id pointing at a HyperlinkRelationship
             // (an external rel, NOT a part). Deleting the containing element
             // leaves the rel as an orphan that Word silently tolerates but
-            // round-tripping tools and validators flag.
-            //
-            // edge case: same rId may be referenced by multiple hyperlinks. Use
-            // a reference count so we only delete rels still uniquely owned by
-            // the element being removed.
-            var hyperlinksInElement = element.Descendants<Hyperlink>().ToList();
-            if (hyperlinksInElement.Count > 0)
+            // round-tripping tools and validators flag. The same rId may be
+            // referenced by several hyperlinks, so the rel goes only when
+            // nothing outside the element still uses it.
+            foreach (var rId in element.Descendants<Hyperlink>()
+                .Select(h => h.Id?.Value).Where(id => !string.IsNullOrEmpty(id)).Distinct().ToList())
             {
-                // Collect unique rIds referenced by hyperlinks inside the element.
-                var rIdsToCheck = hyperlinksInElement
-                    .Select(h => h.Id?.Value)
-                    .Where(id => !string.IsNullOrEmpty(id))
-                    .Distinct()
-                    .ToList();
-                foreach (var rId in rIdsToCheck)
+                if (IsRelationshipUsedOutside(hostPart, element, rId!)) continue;
+                if (hostPart.HyperlinkRelationships.Any(r => r.Id == rId))
                 {
-                    // Count references in body + headers + footers OUTSIDE of
-                    // the element being removed. Deleting `element` would drop
-                    // all in-element refs, so any remaining out-of-element ref
-                    // means the rel is still live elsewhere.
-                    int outsideRefs = 0;
-                    foreach (var hl in mainPart2.Document!.Descendants<Hyperlink>())
-                    {
-                        if (hl.Id?.Value != rId) continue;
-                        // Check whether `hl` lives inside `element` (skip self-refs;
-                        // those go away with the removal).
-                        bool inside = false;
-                        for (var anc = (OpenXmlElement?)hl; anc != null; anc = anc.Parent)
-                        {
-                            if (ReferenceEquals(anc, element)) { inside = true; break; }
-                        }
-                        if (!inside) outsideRefs++;
-                    }
-                    foreach (var hp in mainPart2.HeaderParts)
-                        outsideRefs += hp.Header?.Descendants<Hyperlink>()
-                            .Count(h => h.Id?.Value == rId) ?? 0;
-                    foreach (var fp in mainPart2.FooterParts)
-                        outsideRefs += fp.Footer?.Descendants<Hyperlink>()
-                            .Count(h => h.Id?.Value == rId) ?? 0;
-                    if (outsideRefs == 0)
-                    {
-                        try { mainPart2.DeleteReferenceRelationship(rId!); } catch { }
-                    }
+                    try { hostPart.DeleteReferenceRelationship(rId!); } catch { }
                 }
             }
 
@@ -731,7 +663,6 @@ public partial class WordHandler
                     var hp = mpForSec.HeaderParts.FirstOrDefault(p => mpForSec.GetIdOfPart(p) == hid);
                     if (hp != null)
                     {
-                        CleanupImageParts(mpForSec, hp.Header?.Descendants<A.Blip>(), hp);
                         mpForSec.DeletePart(hp);
                     }
                 }
@@ -742,7 +673,6 @@ public partial class WordHandler
                     var fp = mpForSec.FooterParts.FirstOrDefault(p => mpForSec.GetIdOfPart(p) == fid);
                     if (fp != null)
                     {
-                        CleanupImageParts(mpForSec, fp.Footer?.Descendants<A.Blip>(), fp);
                         mpForSec.DeletePart(fp);
                     }
                 }
@@ -866,29 +796,64 @@ public partial class WordHandler
         return ProtectedSectPrRegex.IsMatch(path);
     }
 
+    private const string RelationshipsNs = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
     /// <summary>
-    /// Clean up ImageParts in a header/footer part that are not referenced elsewhere.
+    /// True when some element of <paramref name="hostPart"/> that is not
+    /// <paramref name="element"/> or one of its descendants still carries
+    /// <paramref name="relId"/> in a relationships-namespace attribute
+    /// (r:id, r:embed, r:link, r:pict, …).
     /// </summary>
-    private static void CleanupImageParts(MainDocumentPart mainPart, IEnumerable<A.Blip>? blips, OpenXmlPart ownerPart)
+    private static bool IsRelationshipUsedOutside(OpenXmlPart hostPart, OpenXmlElement element, string relId)
     {
-        if (blips == null) return;
-        foreach (var blip in blips.ToList())
+        var root = hostPart.RootElement;
+        if (root == null) return false;
+        foreach (var e in root.Descendants())
         {
-            var embedId = blip.Embed?.Value;
-            if (string.IsNullOrEmpty(embedId)) continue;
-
-            // Count references across body + all headers + all footers (excluding the part being deleted)
-            var refCount = mainPart.Document?.Descendants<A.Blip>().Count(b => b.Embed?.Value == embedId) ?? 0;
-            foreach (var hp in mainPart.HeaderParts.Where(p => p != ownerPart))
-                refCount += hp.Header?.Descendants<A.Blip>().Count(b => b.Embed?.Value == embedId) ?? 0;
-            foreach (var fp in mainPart.FooterParts.Where(p => p != ownerPart))
-                refCount += fp.Footer?.Descendants<A.Blip>().Count(b => b.Embed?.Value == embedId) ?? 0;
-
-            if (refCount == 0)
-            {
-                try { mainPart.DeletePart(embedId); } catch { }
-            }
+            if (!e.HasAttributes) continue;
+            var uses = false;
+            foreach (var a in e.GetAttributes())
+                if (a.NamespaceUri == RelationshipsNs && a.Value == relId) { uses = true; break; }
+            if (!uses) continue;
+            var inside = false;
+            for (var anc = (OpenXmlElement?)e; anc != null; anc = anc.Parent)
+                if (ReferenceEquals(anc, element)) { inside = true; break; }
+            if (!inside) return true;
         }
+        return false;
+    }
+
+    /// <summary>
+    /// Add an image part to <paramref name="hostPart"/>. AddImagePart is an
+    /// extension on each part type that can own images, so dispatch by the
+    /// runtime type to put the relationship on the part that holds the drawing.
+    /// </summary>
+    private static ImagePart AddImagePartTo(OpenXmlPart hostPart, PartTypeInfo type) => hostPart switch
+    {
+        MainDocumentPart mdp => mdp.AddImagePart(type),
+        HeaderPart hp => hp.AddImagePart(type),
+        FooterPart fp => fp.AddImagePart(type),
+        FootnotesPart fnp => fnp.AddImagePart(type),
+        EndnotesPart enp => enp.AddImagePart(type),
+        WordprocessingCommentsPart cp => cp.AddImagePart(type),
+        _ => throw new InvalidOperationException(
+            $"Host part type {hostPart.GetType().Name} does not support image parts"),
+    };
+
+    /// <summary>
+    /// Delete the child part <paramref name="relId"/> names on
+    /// <paramref name="hostPart"/>, but only when it is a
+    /// <typeparamref name="TPart"/>: an id that resolves to anything else is
+    /// not the part the caller meant, and is left alone.
+    /// </summary>
+    private static void DeleteChildPartIf<TPart>(OpenXmlPart hostPart, string relId) where TPart : OpenXmlPart
+    {
+        try
+        {
+            if (hostPart.TryGetPartById(relId, out var target) && target is TPart)
+                hostPart.DeletePart(relId);
+        }
+        catch { }
     }
 
     // ---------------------------------------------------------------------

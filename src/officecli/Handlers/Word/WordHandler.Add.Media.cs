@@ -337,17 +337,7 @@ public partial class WordHandler
         // ISupportedRelationship<…, ImagePart> (MainDocument / Header / Footer /
         // Footnotes / Endnotes / Comments). Dispatch by runtime type so the
         // rel lands on the correct part.
-        ImagePart AddImg(PartTypeInfo t) => imgHostPart switch
-        {
-            MainDocumentPart mdp => mdp.AddImagePart(t),
-            HeaderPart hp => hp.AddImagePart(t),
-            FooterPart fp => fp.AddImagePart(t),
-            FootnotesPart fnp => fnp.AddImagePart(t),
-            EndnotesPart enp => enp.AddImagePart(t),
-            WordprocessingCommentsPart cp => cp.AddImagePart(t),
-            _ => throw new InvalidOperationException(
-                $"Host part type {imgHostPart.GetType().Name} does not support image parts"),
-        };
+        ImagePart AddImg(PartTypeInfo t) => AddImagePartTo(imgHostPart, t);
 
         string relId;
         string? svgRelId = null;
