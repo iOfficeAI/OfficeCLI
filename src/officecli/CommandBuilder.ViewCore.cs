@@ -9,7 +9,7 @@ namespace OfficeCli;
 internal sealed record ViewArgs(
     string Mode, int? Start, int? End, int? MaxLines, string? IssueType, int? Limit, string? ColsStr,
     string? PageFilter, bool Browser, string? OutArg, string? ClipArg, int ScreenshotWidth, int ScreenshotHeight,
-    int GridCols, string RenderMode, bool WithPages, bool Json);
+    int GridCols, string RenderMode, bool WithPages, bool Json, string? CssPath = null);
 
 /// <summary>
 /// How a native (Word / PowerPoint) render gets at the file while a resident
@@ -49,6 +49,7 @@ static partial class CommandBuilder
         var pageFilter = a.PageFilter; var browser = a.Browser; var outArg = a.OutArg; var clipArg = a.ClipArg;
         var screenshotWidth = a.ScreenshotWidth; var screenshotHeight = a.ScreenshotHeight;
         var gridCols = a.GridCols; var renderMode = a.RenderMode; var withPages = a.WithPages;
+        var cssPath = a.CssPath;
 
         // Line windows and limits are 1-based counts; zero, negatives and an
         // inverted window used to be accepted and quietly produce nothing.
@@ -114,6 +115,9 @@ static partial class CommandBuilder
 
             if (html != null)
             {
+                // The user stylesheet goes in last, so at equal specificity its
+                // rules win over the built-in preview CSS.
+                html = OfficeCli.Core.PreviewCssOverride.Apply(html, cssPath);
                 if (outArg != null || browser)
                 {
                     // --out: write to the requested path. --browser without --out:
@@ -182,6 +186,16 @@ static partial class CommandBuilder
             // can sit anywhere (--page still narrows explicitly).
             if (clipArg != null)
                 renderMode = "html";
+            // Same reason --clip forces the HTML path: a custom stylesheet can
+            // only reach the page the headless browser paints, never a PNG the
+            // native backend produced on its own.
+            if (!string.IsNullOrEmpty(cssPath))
+            {
+                if (renderMode == "native")
+                    throw new OfficeCli.Core.CliException("--css is applied to the HTML preview, which --render native bypasses.")
+                    { Code = "invalid_value", Suggestion = "Drop --render native: with --css the default auto uses the HTML preview, and so does --render html." };
+                renderMode = "html";
+            }
             if (handler is OfficeCli.Handlers.PowerPointHandler pptHandler)
             {
                 var effectiveFilter = pageFilter;
@@ -387,6 +401,10 @@ static partial class CommandBuilder
                     ValidValues = ["text", "annotated", "outline", "stats", "issues", "html", "svg", "screenshot"]
                 };
             }
+
+            // The PNG is this page painted, so the stylesheet rides along. Null
+            // html (the direct-PNG arm) comes back null and is left alone.
+            html = OfficeCli.Core.PreviewCssOverride.Apply(html, cssPath);
 
             var pngPath = outArg ?? Path.Combine(Path.GetTempPath(), $"officecli_screenshot_{Path.GetFileNameWithoutExtension(Path.GetFileName(filePath))}_{DateTime.Now:HHmmss}_{Guid.NewGuid():N}.png");
             if (directPng != null)
