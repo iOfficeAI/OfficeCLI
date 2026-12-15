@@ -2001,7 +2001,7 @@ public partial class WordHandler
                     indLc.LeftChars = ParseHelpers.SafeParseInt(value, "leftChars");
                     break;
                 }
-                case "rightchars" or "rightChars" or "endchars" or "endCharacters":
+                case "rightchars" or "rightChars" or "endchars" or "endcharacters":
                 {
                     var pPrRc = style.StyleParagraphProperties ?? EnsureStyleParagraphProperties(style);
                     var indRc = pPrRc.Indentation ?? (pPrRc.Indentation = new Indentation());
