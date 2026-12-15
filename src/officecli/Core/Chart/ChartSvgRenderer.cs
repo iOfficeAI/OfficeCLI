@@ -2465,10 +2465,9 @@ internal partial class ChartSvgRenderer
         }
         if (maxX <= minX) { maxX = minX + 1; xStep = 1; xTicks = 1; }
 
-        double minY = Math.Min(0, allY.Min());
-        var (niceMaxY, tickStepY, nTicksY) = ComputeNiceAxis(allY.Max());
-        double maxY = minY >= 0 ? niceMaxY : niceMaxY;
-        if (minY >= 0) minY = 0;
+        var minY = Math.Min(0, allY.Min());
+        var (niceRangeY, tickStepY, nTicksY) = ComputeNiceAxis(allY.Max() - minY);
+        var maxY = minY + niceRangeY;
         if (maxY <= minY) maxY = minY + 1;
 
         double MapX(double v) => ox + ((v - minX) / (maxX - minX)) * pw;
