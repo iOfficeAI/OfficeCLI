@@ -1550,7 +1550,7 @@ public partial class PowerPointHandler
             "flowChartCollate" => $"{w / 2:0.##},0 {w:0.##},{h / 2:0.##} {w / 2:0.##},{h:0.##} 0,{h / 2:0.##}",
             "flowChartDisplay" => BuildDisplayPath(w, h),
             "flowChartPunchedCard" => $"{w * 0.12:0.##},0 {w:0.##},0 {w:0.##},{h:0.##} 0,{h:0.##} 0,{h * 0.15:0.##}",
-            "flowChartPunchedTape" => BuildDocumentPath(w, h),
+            "flowChartPunchedTape" => string.Join(" ", PunchedTapeOutline(w, h).Select(point => FormattableString.Invariant($"{point.X:0.##},{point.Y:0.##}"))),
             "flowChartConnector" or "flowChartOffpageConnector" => null, // ellipse handled separately
 
             // Snip rectangles
@@ -1666,6 +1666,24 @@ public partial class PowerPointHandler
             points.Add($"{px:0.##},{py:0.##}");
         }
         return string.Join(" ", points);
+    }
+
+    private static IEnumerable<(double X, double Y)> PunchedTapeOutline(double w, double h)
+    {
+        // DrawingML defines four elliptical half-arcs, shared here by the SVG and CSS previews.
+        const int segments = 12;
+        for (var arc = 0; arc < 4; arc++)
+        {
+            var centerX = w * (arc is 0 or 3 ? 0.25 : 0.75);
+            var centerY = h * (arc < 2 ? 0.1 : 0.9);
+            var start = arc < 2 ? Math.PI : 0;
+            var sweep = arc % 2 == 0 ? -Math.PI : Math.PI;
+            for (var step = 0; step <= segments; step++)
+            {
+                var angle = start + sweep * step / segments;
+                yield return (centerX + w * 0.25 * Math.Cos(angle), centerY + h * 0.1 * Math.Sin(angle));
+            }
+        }
     }
 
     private static string BuildDocumentPath(double w, double h)
