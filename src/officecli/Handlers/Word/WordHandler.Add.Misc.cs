@@ -15,9 +15,28 @@ public partial class WordHandler
         var body = _doc.MainDocumentPart?.Document?.Body
             ?? throw new InvalidOperationException("Document body not found");
 
+        // CONSISTENCY(char-range): the SPAN-ADDRESSING modes — `range="S:E"` (explicit
+        // character offsets) and `find="…"` (offsets located by text) — are the only
+        // comment modes that accept a CONTAINER parent (/body), because their span may
+        // cross paragraphs. Every other mode anchors to a single paragraph or run, and
+        // a container parent is a user error there — see ResolveCommentAnchorParagraph,
+        // which owns that rule.
+        //
+        // Conflicting anchor props are rejected here rather than only at the branches
+        // below: the deferred-end handling immediately after this point is the other
+        // consumer of the anchor paragraph on a container parent, and it must not run
+        // against the placeholder a span mode is handed instead.
+        bool hasSpanMode =
+            ((properties.TryGetValue("range", out var earlyRangeSpec)
+              || properties.TryGetValue("Range", out earlyRangeSpec))
+             && LooksLikeCharRange(earlyRangeSpec))
+            || properties.ContainsKey("find");
+        if (hasSpanMode)
+            RejectConflictingCommentAnchorProps(
+                properties, LooksLikeCharRange(earlyRangeSpec) ? "range" : "find");
+
         var commentRun = parent as Run;
-        var commentPara = commentRun?.Parent as Paragraph ?? parent as Paragraph
-            ?? throw new ArgumentException("Comments must be added to a paragraph or run: /body/p[N] or /body/p[N]/r[M]");
+        var commentPara = ResolveCommentAnchorParagraph(parent, parentPath, hasSpanMode);
 
         // BUG-DUMP-R26-3: `rangeEnd=true` closes an already-open comment range
         // (a CommentRangeStart with no matching CommentRangeEnd, created by an
@@ -240,6 +259,8 @@ public partial class WordHandler
                 case "commentparaid": case "pointref":
                 case "range": case "rangeopen": case "rangeend":
                 case "runstart": case "runend":
+                // CONSISTENCY(find-anchor): consumed by the `find="…"` anchor mode.
+                case "find": case "findindex": case "regex":
                     continue;
                 default:
                     LastAddUnsupportedProps.Add(key);
@@ -257,6 +278,69 @@ public partial class WordHandler
                 || properties.TryGetValue("Range", out rangeNoneRaw))
             && string.Equals(rangeNoneRaw, "none", StringComparison.OrdinalIgnoreCase))
             return $"/comments/comment[@id={commentId}]";
+
+        // CONSISTENCY(char-range): `range="S:E"` addresses the anchor by CHARACTER
+        // offsets instead of run indices — a comment may then begin and end inside
+        // a run (each boundary run is split there) and may span paragraphs when the
+        // parent is /body. See WordHandler.CommentRange.cs.
+        //
+        // Ordering is load-bearing: this test must sit AFTER the `range=none`
+        // escape above and BEFORE the boolean/point handling below. A spec such as
+        // "6:11" is neither "none" nor an explicit false, so before this branch
+        // existed it fell straight through to the whole-paragraph placement — the
+        // command reported success while silently producing a paragraph-wide range.
+        var hasRangeProp = properties.TryGetValue("range", out var rawRangeSpec)
+                        || properties.TryGetValue("Range", out rawRangeSpec);
+
+        // A `range` value that is neither a character span nor a recognised boolean
+        // spelling is a typo (e.g. "6-11", "6..11"). Reject it: silently ignoring it
+        // yields a wrongly-anchored comment, which is worse than a failed command.
+        if (hasRangeProp && !string.IsNullOrWhiteSpace(rawRangeSpec)
+            && !LooksLikeCharRange(rawRangeSpec)
+            && !NonOffsetRangeSpellings.Contains(NormalizeCharRangeSpec(rawRangeSpec!)))
+        {
+            throw new ArgumentException(
+                $"Unrecognised 'range' value '{rawRangeSpec}'. Use a character span "
+                + "(e.g. \"6:11\" — 0-based, half-open [start,end)), or one of: "
+                + "true | false | none | pointRef.");
+        }
+
+        if (hasRangeProp && LooksLikeCharRange(rawRangeSpec))
+        {
+            RejectConflictingCommentAnchorProps(properties, "range");
+            var charRangeSpec = NormalizeCharRangeSpec(rawRangeSpec!);
+            var charRanges = ParseHelpers.ParseCharRanges(charRangeSpec);
+            if (charRanges.Count != 1)
+                throw new ArgumentException(
+                    $"'range=\"{charRangeSpec}\"' must be a single contiguous span (got "
+                    + $"{charRanges.Count}); OOXML allows one commentRangeStart/End pair per "
+                    + "comment, so use one comment per span.");
+            PlaceCommentRangeByCharOffsets(
+                ResolveCommentRangeScope(parent, parentPath), charRanges[0], commentId);
+            var charRangeIdx = commentsPart.Comments.Elements<Comment>().ToList()
+                .FindIndex(c => c.Id?.Value == commentId) + 1;
+            return $"/comments/comment[{charRangeIdx}]";
+        }
+
+        // CONSISTENCY(find-anchor): `find="…"` is the text-located sibling of
+        // `range="S:E"`. The span is resolved by the shared find engine (same plain /
+        // r"…"-regex syntax, same regex=true normalization, same backtracking timeout
+        // as `set --find`), then handed to the SAME placement routine — so run
+        // splitting, format preservation, cross-paragraph spans and marker placement
+        // are identical in both modes; only the way the two offsets are obtained
+        // differs. An ambiguous match is rejected rather than guessed, because a
+        // comment anchored to the wrong occurrence is a silent correctness bug.
+        if (properties.TryGetValue("find", out var findSpec))
+        {
+            RejectConflictingCommentAnchorProps(properties, "find");
+            var (findPara, findStart, findEnd) = LocateCommentFindMatch(
+                ResolveCommentRangeScope(parent, parentPath), properties, findSpec);
+            PlaceCommentRangeByCharOffsets(
+                new List<Paragraph> { findPara }, (findStart, findEnd), commentId);
+            var findIdx = commentsPart.Comments.Elements<Comment>().ToList()
+                .FindIndex(c => c.Id?.Value == commentId) + 1;
+            return $"/comments/comment[{findIdx}]";
+        }
 
         var rangeStart = new CommentRangeStart { Id = commentId };
         var rangeEnd = new CommentRangeEnd { Id = commentId };

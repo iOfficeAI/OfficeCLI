@@ -59,18 +59,55 @@
       "readback": "n/a (encoded inline; surfaces via anchoredTo path)",
       "enforcement": "report"
     },
-    "range": {
+    "find": {
+      "type": "string",
+      "description": "Text-located anchor span. Scans the parent's scope with the same find engine as `set --find` (plain text, or regex via the r\"…\" prefix / regex=true) and anchors the comment to the matched text, splitting runs at the match boundaries so the comment covers exactly the match. A comment anchors to ONE span, so an ambiguous match is an error listing the candidates — pass findIndex to choose. Mutually exclusive with range/runStart/runEnd/rangeOpen/rangeEnd/pointRef. Scope follows the parent path, so a /body parent searches the whole body.",
+      "add": true,
+      "set": false,
+      "get": false,
+      "examples": [
+        "--prop find=\"托管费率\"",
+        "--prop find=\"0\\.25%\" --prop regex=true",
+        "--prop find=\"费率\" --prop findIndex=2"
+      ],
+      "readback": "n/a (encoded inline; affects emitted markers and anchor span)",
+      "enforcement": "report"
+    },
+    "findIndex": {
+      "type": "int",
+      "description": "1-based ordinal selecting WHICH match `find` anchors to, when the pattern matches more than once in the resolved scope. Omit it and an ambiguous match is an error. Ignored without `find`.",
+      "aliases": ["findindex"],
+      "add": true,
+      "set": false,
+      "get": false,
+      "examples": ["--prop findIndex=2"],
+      "readback": "n/a",
+      "enforcement": "report"
+    },
+    "regex": {
       "type": "bool",
-      "description": "whether the comment spans a text range (default true: emits <w:commentRangeStart/> + <w:commentRangeEnd/> around the anchor plus a <w:commentReference/> run). Pass range=false for a zero-width / point-anchored comment that carries ONLY <w:commentReference/> — used by dump→batch to preserve reference-only comments without synthesizing a spurious range.",
+      "description": "Treat `find` as a regular expression (same normalization as `set --find`: equivalent to the r\"…\" prefix). Applies only with `find`.",
+      "add": true,
+      "set": false,
+      "get": false,
+      "examples": ["--prop find=\"\\d+(\\.\\d+)?%\" --prop regex=true"],
+      "readback": "n/a",
+      "enforcement": "report"
+    },
+    "range": {
+      "type": "string",
+      "description": "Anchor addressing mode. Three accepted forms. (1) Omitted / true: the comment spans the whole anchor (emits <w:commentRangeStart/> + <w:commentRangeEnd/> around the anchor plus a <w:commentReference/> run). (2) false / pointRef: a zero-width, point-anchored comment carrying ONLY <w:commentReference/> — used by dump→batch to preserve reference-only comments without synthesizing a spurious range. (3) \"S:E\": CHARACTER-offset span. Offsets are 0-based, half-open [S,E), relative to the concatenated w:t text of the parent's scope — /body/p[N] measures that paragraph, /body measures the body's paragraphs in document order (so the range may cross paragraphs). Runs are split at both offsets, so the comment can begin and end inside a run; non-text content (w:tab, w:br, drawings) contributes 0. Mutually exclusive with runStart/runEnd/rangeOpen/rangeEnd. One contiguous span per comment (OOXML allows a single commentRangeStart/End pair).",
       "aliases": ["pointRef", "pointref"],
       "add": true,
       "set": false,
       "get": false,
       "examples": [
+        "--prop range=\"6:11\"",
+        "--prop range=\"120:340\"",
         "--prop range=false",
         "--prop pointRef=true"
       ],
-      "readback": "n/a (encoded inline; affects emitted markers)",
+      "readback": "n/a (encoded inline; affects emitted markers and anchor span)",
       "enforcement": "report"
     },
     "parentId": {
