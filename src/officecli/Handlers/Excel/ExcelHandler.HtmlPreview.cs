@@ -277,6 +277,17 @@ public partial class ExcelHandler
         }
         sb.AppendLine("</div>");
 
+        // Cell style classes interned while rendering the grids above (see
+        // InternCellStyleClass); emitted after the grids so every class is
+        // known. Empty for a workbook whose cells carry no explicit style.
+        if (_cellStyleClasses.Count > 0)
+        {
+            sb.AppendLine("<style>");
+            foreach (var kv in _cellStyleRules)
+                sb.AppendLine($".{kv.Key}{{{kv.Value}}}");
+            sb.AppendLine("</style>");
+        }
+
         // Sheet switching JavaScript
         sb.AppendLine($"<script{OfficeCli.Core.PreviewCsp.NonceAttr}>");
         sb.AppendLine(GenerateExcelJs());
@@ -669,7 +680,7 @@ public partial class ExcelHandler
         var ctx = new SheetRenderContext(sheetName, sheetIdx, cellMap, maxRow, maxCol,
             rowHeights, hiddenRows, hiddenCols, mergeMap, frozenRows, frozenCols,
             frozenLeftOffsets, frozenTopOffsets, cfMap, dataBarMap, iconSetMap, sparklineMap,
-            tableStyleMap, autoFilterCells, stylesheet, renderStyles, evaluator, defaultColWidthPt, defaultRowHeightPt, colWidths);
+            tableStyleMap, autoFilterCells, stylesheet, renderStyles, evaluator, defaultColWidthPt, defaultRowHeightPt, colWidths, _cellStyleClasses);
         RenderTbody(sb, ctx);
         sb.AppendLine("</table>");
 
@@ -771,7 +782,8 @@ public partial class ExcelHandler
         Core.FormulaEvaluator? Evaluator,
         double DefaultColWidthPt,
         double DefaultRowHeightPt,
-        Dictionary<int, double> ColWidths);
+        Dictionary<int, double> ColWidths,
+        Dictionary<string, string> CellStyleClasses);
 
     // CONSISTENCY(excel-virt): Private ExcelHandler.HtmlPreview.Virt.cs implements
     // OnRenderTbody to emit virtualised rows (JSON data + empty tbody) and sets
@@ -853,7 +865,7 @@ public partial class ExcelHandler
                 // member. The anchor's own right/bottom edges are interior to the merge.
                 var rightMember = ctx.CellMap.TryGetValue((r, c + mergeInfo.ColSpan - 1), out var rmc) ? rmc : null;
                 var bottomMember = ctx.CellMap.TryGetValue((r + mergeInfo.RowSpan - 1, c), out var bmc) ? bmc : null;
-                var style = GetCellStyleCss(cell, ctx.Stylesheet, ctx.RenderStyles, ctx.FrozenRows, ctx.FrozenCols, r, c, ctx.FrozenLeftOffsets, ctx.FrozenTopOffsets, ctx.CfMap, ctx.DataBarMap, ctx.IconSetMap, ctx.TableStyleMap, mergePerimeter: true, rightBorderCell: rightMember, bottomBorderCell: bottomMember);
+                var style = GetCellStyleCss(cell, ctx.Stylesheet, ctx.RenderStyles, ctx.FrozenRows, ctx.FrozenCols, r, c, ctx.FrozenLeftOffsets, ctx.FrozenTopOffsets, ctx.CfMap, ctx.DataBarMap, ctx.IconSetMap, ctx.TableStyleMap, mergePerimeter: true, rightBorderCell: rightMember, bottomBorderCell: bottomMember, styleClasses: ctx.CellStyleClasses);
                 var value = cell != null ? GetFormattedCellValue(cell, ctx.Stylesheet, ctx.Evaluator, ctx.RenderStyles) : "";
                 var richHtml = cell != null ? TryBuildRichTextHtml(cell) : null;
                 var adjColSpan = mergeInfo.ColSpan;
@@ -881,7 +893,7 @@ public partial class ExcelHandler
             else
             {
                 var cell = ctx.CellMap.TryGetValue((r, c), out var nc) ? nc : null;
-                var style = GetCellStyleCss(cell, ctx.Stylesheet, ctx.RenderStyles, ctx.FrozenRows, ctx.FrozenCols, r, c, ctx.FrozenLeftOffsets, ctx.FrozenTopOffsets, ctx.CfMap, ctx.DataBarMap, ctx.IconSetMap, ctx.TableStyleMap);
+                var style = GetCellStyleCss(cell, ctx.Stylesheet, ctx.RenderStyles, ctx.FrozenRows, ctx.FrozenCols, r, c, ctx.FrozenLeftOffsets, ctx.FrozenTopOffsets, ctx.CfMap, ctx.DataBarMap, ctx.IconSetMap, ctx.TableStyleMap, styleClasses: ctx.CellStyleClasses);
                 var value = cell != null ? GetFormattedCellValue(cell, ctx.Stylesheet, ctx.Evaluator, ctx.RenderStyles) : "";
                 var richHtml = cell != null ? TryBuildRichTextHtml(cell) : null;
                 var hlinkHtml = TryBuildHyperlinkFormulaHtml(cell, value);
@@ -926,7 +938,7 @@ public partial class ExcelHandler
                     }
                 }
                 if (ctx.AutoFilterCells.Contains(cellRef)) content += AutoFilterIndicatorHtml;
-                rowSb.Append($"<td data-path=\"/{HtmlEncode(ctx.SheetName)}/{cellRef}\"{GetFormulaAttr(cell)}{spillClass}{style}>{diagSvg}{content}</td>");
+                rowSb.Append($"<td data-path=\"/{HtmlEncode(ctx.SheetName)}/{cellRef}\"{GetFormulaAttr(cell)}{CombineClassAttrs(spillClass, style)}>{diagSvg}{content}</td>");
             }
         }
         return rowSb.ToString();
@@ -936,22 +948,44 @@ public partial class ExcelHandler
     // cell's ` style="..."` attribute string so they can be re-applied to the
     // inner .spill-text span (the element that actually paints the overflowing
     // glyphs). Returns a ";"-prefixed CSS fragment, or "" when none present.
-    private static string ExtractTextDecorationCss(string tdStyleAttr)
+    private string ExtractTextDecorationCss(string cellStyleMarkup)
     {
-        if (string.IsNullOrEmpty(tdStyleAttr)) return "";
+        // The cell's style markup is either the inline attribute (the
+        // styleClasses=null path) or a cell style class (class="sN"); resolve
+        // both to the declaration text the decoration rules live in.
+        var decl = ResolveCellStyleDeclarations(cellStyleMarkup);
+        if (string.IsNullOrEmpty(decl)) return "";
         var sb = new System.Text.StringBuilder();
-        foreach (var decl in tdStyleAttr.Split(';'))
+        foreach (var d0 in decl.Split(';'))
         {
-            var d = decl.Trim();
-            // strip the leading ` style="` from the first declaration
-            var eq = d.IndexOf("style=\"", StringComparison.Ordinal);
-            if (eq >= 0) d = d.Substring(eq + 7).Trim();
-            d = d.TrimEnd('"').Trim();
+            var d = d0.Trim();
             if (d.StartsWith("text-decoration:", StringComparison.Ordinal)
                 || d.StartsWith("text-decoration-style:", StringComparison.Ordinal))
                 sb.Append(';').Append(d);
         }
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// Resolve a cell's style markup (inline attribute or class="sN") to its
+    /// declaration text. Returns "" for markup that carries neither.
+    /// </summary>
+    private string ResolveCellStyleDeclarations(string cellStyleMarkup)
+    {
+        if (string.IsNullOrEmpty(cellStyleMarkup)) return "";
+        var ci = cellStyleMarkup.IndexOf("class=\"s", StringComparison.Ordinal);
+        if (ci >= 0)
+        {
+            var start = ci + "class=\"s".Length;
+            var end = start;
+            while (end < cellStyleMarkup.Length && char.IsDigit(cellStyleMarkup[end])) end++;
+            var name = "s" + cellStyleMarkup.Substring(start, end - start);
+            if (_cellStyleRules.TryGetValue(name, out var decl)) return decl;
+            return "";
+        }
+        var eq = cellStyleMarkup.IndexOf("style=\"", StringComparison.Ordinal);
+        if (eq < 0) return "";
+        return cellStyleMarkup.Substring(eq + 7).TrimEnd('"');
     }
 
     // ==================== Text spill (Excel overflow into empty neighbours) ====================
@@ -2202,18 +2236,59 @@ public partial class ExcelHandler
     }
 
     // ==================== Cell Style to CSS ====================
+    //
+    // GetCellStyleCss returns the cell's style markup: class="sN" into the
+    // class registry above (the normal path), or the original inline
+    // style attribute when styleClasses is null.
 
     // CONSISTENCY(excel-merge-border): for a merged anchor td, the right/bottom CSS
     // edges of the td are the merged region PERIMETER, which Excel sources from the
     // perimeter member cells — not the anchor (whose right/bottom are interior to the
     // merge). Callers pass rightBorderCell (right-column member) and bottomBorderCell
     // (bottom-row member); default null = same as the anchor (non-merge path unchanged).
+    // ==================== Cell style classes ====================
+    //
+    // A LibreOffice-saved sheet stores CJK text and ASCII digits as separate
+    // runs, so nearly every <td> and run <span> carried the same handful of
+    // declarations repeated inline (the #683 item 3 report measured 185,014
+    // style attributes with only 8 distinct values, 10 MB of a 15 MB page).
+    // Each distinct declaration string now gets one class whose rule is emitted
+    // into the page's <style> block; the element carries class="sN" instead.
+    // Class rules sit in the same origin as inline styles and both beat the
+    // element-level rules in GenerateExcelCss, so the computed style is
+    // unchanged; the frozen-pane JS fix reads computed style for the same
+    // reason.
+    private readonly Dictionary<string, string> _cellStyleClasses = new();
+    // class name -> declaration text, the reverse of _cellStyleClasses, so a
+    // consumer holding class="sN" markup can resolve the declarations.
+    private readonly Dictionary<string, string> _cellStyleRules = new();
+
+    /// <summary>
+    /// Intern a declaration string into a cell style class. Returns the class
+    /// name ("sN") or "" when the string is empty. The declaration text is
+    /// built entirely from numeric formatting, HtmlEncode output and
+    /// CssSanitize-filtered values, so it cannot contain the characters that
+    /// would break a class attribute or a &lt;style&gt; block.
+    /// </summary>
+    private string InternCellStyleClass(string declarations)
+    {
+        if (string.IsNullOrEmpty(declarations)) return "";
+        if (!_cellStyleClasses.TryGetValue(declarations, out var cls))
+        {
+            cls = "s" + _cellStyleClasses.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            _cellStyleClasses[declarations] = cls;
+            _cellStyleRules[cls] = declarations;
+        }
+        return cls;
+    }
+
     private string GetCellStyleCss(Cell? cell, Stylesheet? stylesheet, RenderStyleArrays renderStyles, int frozenRows, int frozenCols, int row, int col,
         Dictionary<int, double>? frozenLeftOffsets = null, Dictionary<int, double>? frozenTopOffsets = null,
         Dictionary<string, string>? cfMap = null, Dictionary<string, string>? dataBarMap = null,
         Dictionary<string, string>? iconSetMap = null,
         Dictionary<string, string>? tableStyleMap = null,
-        bool mergePerimeter = false, Cell? rightBorderCell = null, Cell? bottomBorderCell = null)
+        bool mergePerimeter = false, Cell? rightBorderCell = null, Cell? bottomBorderCell = null,
+        Dictionary<string, string>? styleClasses = null)
     {
         var styles = new List<string>();
 
@@ -2263,7 +2338,7 @@ public partial class ExcelHandler
             // (freshly-created workbooks have no styles.xml): numbers and error
             // values are right-aligned, text is left-aligned.
             if (cell != null) AddDefaultGeneralAlign(cell, styles);
-            return styles.Count > 0 ? $" style=\"{string.Join(";", styles)}\"" : "";
+            return BuildStyleAttr(styles, styleClasses);
         }
 
         var styleIndex = cell.StyleIndex?.Value ?? 0;
@@ -2328,7 +2403,39 @@ public partial class ExcelHandler
         if (isFrozenRow && !styles.Any(s => s.StartsWith("background:")))
             styles.Add("background:#fff");
 
-        return styles.Count > 0 ? $" style=\"{string.Join(";", styles)}\"" : "";
+        return BuildStyleAttr(styles, styleClasses);
+    }
+
+    /// <summary>
+    /// Merge an element's own class attribute (e.g. ` class="spill"`) with the
+    /// cell style class the builder returned (` class="sN"`), so the element
+    /// carries one class attribute with both names. Returns styleMarkup
+    /// unchanged when it carries no class (inline-style or empty).
+    /// </summary>
+    private static string CombineClassAttrs(string classAttr, string styleMarkup)
+    {
+        const string prefix = " class=\"";
+        if (!styleMarkup.StartsWith(prefix, StringComparison.Ordinal)) return styleMarkup;
+        var extra = styleMarkup.Substring(prefix.Length).TrimEnd('"');
+        if (extra.Length == 0) return styleMarkup;
+        if (classAttr.Length == 0) return styleMarkup;
+        var existing = classAttr.Substring(prefix.Length).TrimEnd('"');
+        return $"{prefix}{existing} {extra}\"";
+    }
+
+    /// <summary>
+    /// Turn a cell's declaration list into markup. The declarations are interned
+    /// into the page's cell style classes, so the element carries class="sN";
+    /// any class the caller already set (e.g. td.spill) is kept, both classes
+    /// share one rule. styleClasses=null keeps the original inline attribute.
+    /// </summary>
+    private string BuildStyleAttr(List<string> styles, Dictionary<string, string>? styleClasses)
+    {
+        if (styles.Count == 0) return "";
+        if (styleClasses == null)
+            return $" style=\"{string.Join(";", styles)}\"";
+        var cls = InternCellStyleClass(string.Join(";", styles));
+        return $" class=\"{cls}\"";
     }
 
     private void BuildFontCss(CellFormat xf, List<string> styles, RenderStyleArrays renderStyles)
@@ -3026,7 +3133,9 @@ public partial class ExcelHandler
                     style.Append($"font-family:'{CssSanitize(fontName)}';");
             }
             var text = HtmlEncode(run.Text?.Text ?? "");
-            var span = style.Length > 0 ? $"<span style=\"{style}\">{text}</span>" : $"<span>{text}</span>";
+            // Same class registry as the <td>: the repeated run style is the
+            // bulk of the #683 item 3 output (CJK/ASCII split runs).
+            var span = style.Length > 0 ? $"<span class=\"{InternCellStyleClass(style.ToString().TrimEnd(';'))}\">{text}</span>" : $"<span>{text}</span>";
             // Mirror the cell-level vertical-align path (GetCellVerticalAlign /
             // WrapVerticalAlign): wrap in semantic <sup>/<sub> which gives both
             // the baseline shift and the ~0.83em size reduction, while the inner
@@ -4197,7 +4306,9 @@ public partial class ExcelHandler
             var frozen = table.querySelectorAll('tr[data-frozen]');
             frozen.forEach(function(tr) {
                 tr.querySelectorAll('th, td').forEach(function(cell) {
-                    if (cell.style.position === 'sticky') cell.style.top = cumTop + 'px';
+                    // getComputedStyle: the sticky position may come from the
+                    // cell's style class, not the inline style attribute.
+                    if (getComputedStyle(cell).position === 'sticky') cell.style.top = cumTop + 'px';
                 });
                 cumTop += tr.offsetHeight;
             });
