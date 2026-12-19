@@ -365,26 +365,30 @@ Run `officecli view "$FILE" html` and Read the returned HTML path. For every sli
   ```
   Any line printed = actor stuck visible. `final-check` misses this — only the loop + Read HTML do.
 
-- **5b-morph-2 — Adjacent slides have identical spatial composition (no motion).** Hard rule: between every morph pair, ≥ 3 DIFFERENT `!!`-prefixed shapes must each differ by ≥ 1 of {x, y, width, height, rotation, font-size}. Proof loop (dump both slides, diff same-name shapes, count differing shapes):
+- **5b-morph-2 — Adjacent slides have identical spatial composition (no motion).** Hard rule: between every morph pair, ≥ 3 DIFFERENT `!!scene-*` / `!!actor-*` shapes must each differ by ≥ 1 of {x, y, width, height, rotation, font-size}. Proof loop (dump both slides, diff same-name shapes, count differing shapes):
   ```bash
-  for K in 1 2 3 4; do
+  NSLIDES=$(officecli query "$FILE" slide --json | jq '.data.results | length')
+  for K in $(seq 1 $((NSLIDES-1))); do
+    T=$(officecli get "$FILE" "/slide[$((K+1))]" --depth 0 --json | jq -r '.data.results[0].format.transition // ""')
+    [ "$T" = "morph" ] || continue
     A=$(officecli get "$FILE" "/slide[$K]" --depth 1 --json | \
-      jq -r '.data.results[0].children[]? | select(.format.name? // "" | startswith("!!")) |
+      jq -r '.data.results[0].children[]? | select(.format.name? // "" | test("^!!(scene|actor)-")) |
         "\(.format.name)|\(.format.x)|\(.format.y)|\(.format.width)|\(.format.height)|\(.format.rotation // 0)"')
     B=$(officecli get "$FILE" "/slide[$((K+1))]" --depth 1 --json | \
-      jq -r '.data.results[0].children[]? | select(.format.name? // "" | startswith("!!")) |
+      jq -r '.data.results[0].children[]? | select(.format.name? // "" | test("^!!(scene|actor)-")) |
         "\(.format.name)|\(.format.x)|\(.format.y)|\(.format.width)|\(.format.height)|\(.format.rotation // 0)"')
     VARIES=$(diff <(echo "$A") <(echo "$B") | grep -c '^[<>]')
     if [ "$VARIES" -lt 6 ]; then echo "pair $K→$((K+1)) FLAT: only $VARIES diff-lines (need ≥ 6 = 3 shapes × 2 sides)"; fi
   done
   ```
 
-- **5b-morph-3 — Morph-pair name mismatches.** Adjacent slides must share at least 2 `!!`-prefixed names exactly. Proof (note: children live at `.data.results[0].children[]` — bare `.data.children[]` returns null):
+- **5b-morph-3 — Morph-pair name mismatches.** Adjacent slides must share at least 2 `!!scene-*` / `!!actor-*` names exactly. Proof (note: children live at `.data.results[0].children[]` — bare `.data.children[]` returns null):
   ```bash
-  for N in 1 2 3 4 5; do
+  NSLIDES=$(officecli query "$FILE" slide --json | jq '.data.results | length')
+  for N in $(seq 1 $NSLIDES); do
     echo "--- slide $N ---"
     officecli get "$FILE" "/slide[$N]" --depth 1 --json | \
-      jq -r '.data.results[0].children[]? | select(.format.name? // "" | startswith("!!")) | .format.name'
+      jq -r '.data.results[0].children[]? | select(.format.name? // "" | test("^!!(scene|actor)-")) | .format.name'
   done
   ```
   Visually compare sequential blocks — shared `!!` names between N and N+1 are the morph pairs. Zero overlap = the pair is a plain fade.
@@ -396,7 +400,7 @@ Run `officecli view "$FILE" html` and Read the returned HTML path. For every sli
     PREV=$((N-1))
     officecli get "$FILE" "/slide[$N]" --depth 1 --json | \
       jq -r --arg n "$N" --arg p "$PREV" '.data.results[0].children[]? |
-        select(.format.name? // "" | startswith("#s\($p)-")) |
+        select(.format.name? // "" | ltrimstr("!!") | startswith("#s\($p)-")) |
         select((.format.x // "0cm" | rtrimstr("cm") | tonumber) < 33.87) |
         "slide \($n) leak: \(.format.name) stuck at x=\(.format.x)"'
   done
