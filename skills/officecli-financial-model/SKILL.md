@@ -110,12 +110,12 @@ Each recipe below is **runnable skeleton, not finance theory**. Substitute numbe
 
 ```bash
 officecli add "$FILE" / --type sheet --prop name=Assumptions --prop tabColor=FFC000
-officecli add "$FILE" / --type sheet --prop name=P&L --prop tabColor=4472C4
+officecli add "$FILE" / --type sheet --prop name='P&L' --prop tabColor=4472C4
 officecli add "$FILE" / --type sheet --prop name='Balance Sheet' --prop tabColor=4472C4
 officecli add "$FILE" / --type sheet --prop name='Cash Flow' --prop tabColor=4472C4
 officecli add "$FILE" / --type sheet --prop name=Summary --prop tabColor=70AD47
 officecli set "$FILE" /Assumptions --prop freeze=B2
-officecli set "$FILE" /P&L --prop freeze=B3
+officecli set "$FILE" "/P&L" --prop freeze=B3
 officecli set "$FILE" "/Balance Sheet" --prop freeze=B3
 officecli set "$FILE" "/Cash Flow" --prop freeze=B3
 ```
@@ -284,11 +284,11 @@ Sources = Senior_TLB + Mezz + Revolver_drawn + Sponsor_equity
 
 ```bash
 # Sources = Uses hard check.
-officecli set "$FILE" /S&U/B12 --prop formula='IF(ABS(SUM(B4:B7)-SUM(B9:B11))<1,"BALANCED","S&U IMBALANCE: "&ROUND(SUM(B4:B7)-SUM(B9:B11),0))' --prop bold=true
+officecli set "$FILE" "/S&U/B12" --prop formula='IF(ABS(SUM(B4:B7)-SUM(B9:B11))<1,"BALANCED","S&U IMBALANCE: "&ROUND(SUM(B4:B7)-SUM(B9:B11),0))' --prop bold=true
 
 # Stated-vs-plug consistency (Gate 4 addendum; only run if you chose pattern (a)).
 STATED=$(officecli get "$FILE" /Assumptions/B12 --json | jq -r '.data.results[0].format.cachedValue // "null"')
-PLUGGED=$(officecli get "$FILE" /S&U/B10 --json | jq -r '.data.results[0].format.cachedValue // "null"')   # B10 = sponsor-equity row on S&U
+PLUGGED=$(officecli get "$FILE" "/S&U/B10" --json | jq -r '.data.results[0].format.cachedValue // "null"')   # B10 = sponsor-equity row on S&U
 DELTA=$(python3 -c "print(abs(float('$STATED') - float('$PLUGGED')))" 2>/dev/null || echo 99999)
 python3 -c "import sys; sys.exit(0 if float('$DELTA') <= 1 else 1)" && echo "S&U sponsor OK (stated=$STATED plug=$PLUGGED)" || { echo "REJECT Gate 4 S&U: stated $STATED ≠ plug $PLUGGED (Δ=$DELTA) — fees silently absorbed"; exit 1; }
 ```
@@ -364,7 +364,7 @@ For mid-year dividends or partial exits, use `XIRR({cashflows}, {dates})` instea
 **Verification.**
 
 ```bash
-officecli get "$FILE" /S&U/B12 --json | jq '.data.results[0].format.cachedValue // .data.results[0].text'   # must say BALANCED
+officecli get "$FILE" "/S&U/B12" --json | jq '.data.results[0].format.cachedValue // .data.results[0].text'   # must say BALANCED
 officecli get "$FILE" /Returns/B3 --json | jq '.data.results[0].format.cachedValue'                # MOIC, expect 2.0x-4.0x typical
 officecli get "$FILE" /Returns/B4 --json | jq '.data.results[0].format.cachedValue'                # IRR, expect 0.15-0.30 typical
 # Iterate converged?
