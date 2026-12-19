@@ -27,7 +27,7 @@ Verify with `officecli --version`. If still not found after install, open a new 
 
 **L1 (read) → L2 (DOM edit) → L3 (raw XML)**. Always prefer higher layers. Add `--json` for structured output.
 
-**Before doc work, check Specialized Skills** (bottom of this file). Fundraising decks, academic papers, financial models, dashboards, and Morph animations need their own skill loaded first — `load_skill` once, then proceed.
+**Before doc work, check Specialized Skills** (bottom of this file). Fundraising decks, academic papers, financial models, dashboards, and Morph animations need their own scene skill loaded first, after the format default it builds on.
 
 ---
 
@@ -376,7 +376,7 @@ officecli add-part <file> <parent>                   # create new document part 
 
 **Loading rule**:
 - Pick the most specific match in "When to use"; if none fits, load the format default (`word` / `pptx` / `excel`).
-- Scenes already contain the format default's rules — load **one** skill per artifact, never stack.
+- Scene skills build on the format default and do not repeat its rules — load the default first, then the scene (`pptx` then `pitch-deck`, `excel` then `financial-model`). For `morph-ppt-3d`, load `pptx`, `morph-ppt`, then `morph-ppt-3d`. Independent skills (`word-form`) load alone.
 - Loaded rules persist across turns; don't re-load each reply.
 - Two distinct artifacts → two separate loads.
 
@@ -404,7 +404,7 @@ officecli add-part <file> <parent>                   # create new document part 
 | `financial-model` | Financial models, scenarios, projections. NOT for general data analysis (route those to `excel`) |
 | `data-dashboard` | CSV/tabular data → KPI / analytics / executive dashboards with charts and sparklines. NOT for raw data tracking (route those to `excel`) |
 
-Example: a fundraising deck task → `officecli load_skill pitch-deck` → use the printed rules.
+Example: a fundraising deck task → `officecli load_skill pptx`, then `officecli load_skill pitch-deck` → use the printed rules.
 
 ---
 
