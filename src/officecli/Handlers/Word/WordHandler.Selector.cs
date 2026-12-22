@@ -244,14 +244,14 @@ public partial class WordHandler
                     var b => TryReadOnOff(b.Val) is { } on ? (on ? "true" : "false") : "true",
                 },
                 // Run-level properties: check first text-bearing run (same approach as Get readback)
-                "bold" => GetFirstRunForSelector(para, ref firstRun, ref firstRunResolved)?.RunProperties?.Bold != null ? "true" : "false",
-                "italic" => GetFirstRunForSelector(para, ref firstRun, ref firstRunResolved)?.RunProperties?.Italic != null ? "true" : "false",
+                "bold" => IsToggleOn(GetFirstRunForSelector(para, ref firstRun, ref firstRunResolved)?.RunProperties?.Bold) ? "true" : "false",
+                "italic" => IsToggleOn(GetFirstRunForSelector(para, ref firstRun, ref firstRunResolved)?.RunProperties?.Italic) ? "true" : "false",
                 "font" => GetFirstRunForSelector(para, ref firstRun, ref firstRunResolved) is { } fr1 ? GetRunFont(fr1) : null,
                 "size" => GetFirstRunForSelector(para, ref firstRun, ref firstRunResolved) is { } fr2 ? GetRunFontSize(fr2) : null,
                 "color" => GetFirstRunForSelector(para, ref firstRun, ref firstRunResolved)?.RunProperties?.Color?.Val?.Value is { } cv
                     ? ParseHelpers.FormatHexColor(cv) : null,
                 "underline" => GetFirstRunForSelector(para, ref firstRun, ref firstRunResolved)?.RunProperties?.Underline?.Val?.InnerText,
-                "strike" => GetFirstRunForSelector(para, ref firstRun, ref firstRunResolved)?.RunProperties?.Strike != null ? "true" : "false",
+                "strike" => IsToggleOn(GetFirstRunForSelector(para, ref firstRun, ref firstRunResolved)?.RunProperties?.Strike) ? "true" : "false",
                 "highlight" => GetFirstRunForSelector(para, ref firstRun, ref firstRunResolved)?.RunProperties?.Highlight?.Val?.InnerText,
                 _ => GenericXmlQuery.GetAttributeValue(para, key)
                      ?? (para.ParagraphProperties != null ? GenericXmlQuery.GetAttributeValue(para.ParagraphProperties, key) : null)
@@ -350,8 +350,8 @@ public partial class WordHandler
             {
                 "font" => GetRunFont(run),
                 "size" => GetRunFontSize(run),
-                "bold" => run.RunProperties?.Bold != null ? "true" : "false",
-                "italic" => run.RunProperties?.Italic != null ? "true" : "false",
+                "bold" => IsToggleOn(run.RunProperties?.Bold) ? "true" : "false",
+                "italic" => IsToggleOn(run.RunProperties?.Italic) ? "true" : "false",
                 // CONSISTENCY(run-special-content): structural inline-element
                 // attributes mirror what Get exposes in node.Format.
                 "align" or "alignment" => run.GetFirstChild<PositionalTab>()?.Alignment?.HasValue == true

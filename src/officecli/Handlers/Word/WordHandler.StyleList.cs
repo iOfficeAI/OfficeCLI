@@ -464,13 +464,13 @@ public partial class WordHandler
 
         if (!node.Format.ContainsKey("bold") && effective.Bold != null)
         {
-            node.Format["effective.bold"] = true;
+            node.Format["effective.bold"] = IsToggleOn(effective.Bold);
             EmitSrc("effective.bold", "bold");
         }
 
         if (!node.Format.ContainsKey("italic") && effective.Italic != null)
         {
-            node.Format["effective.italic"] = true;
+            node.Format["effective.italic"] = IsToggleOn(effective.Italic);
             EmitSrc("effective.italic", "italic");
         }
 
@@ -510,7 +510,7 @@ public partial class WordHandler
 
         if (!node.Format.ContainsKey("strike") && effective.Strike != null)
         {
-            node.Format["effective.strike"] = true;
+            node.Format["effective.strike"] = IsToggleOn(effective.Strike);
             EmitSrc("effective.strike", "strike");
         }
 

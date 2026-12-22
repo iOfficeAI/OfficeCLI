@@ -468,10 +468,10 @@ public partial class WordHandler
         var size = GetSizeFromProperties(rProps);
         if (size != null) parts.Add(size);
 
-        if (rProps.Bold != null) parts.Add("bold");
-        if (rProps.Italic != null) parts.Add("italic");
-        if (rProps.Underline != null) parts.Add("underline");
-        if (rProps.Strike != null) parts.Add("strikethrough");
+        if (IsToggleOn(rProps.Bold)) parts.Add("bold");
+        if (IsToggleOn(rProps.Italic)) parts.Add("italic");
+        if (rProps.Underline != null && rProps.Underline.Val?.InnerText != "none") parts.Add("underline");
+        if (IsToggleOn(rProps.Strike)) parts.Add("strikethrough");
 
         return parts.Count > 0 ? string.Join(" ", parts) : "(default)";
     }
