@@ -1814,7 +1814,12 @@ public partial class WordHandler
 
     private static void ApplyTableBorders(TableProperties tblPr, string key, string value)
     {
-        var borders = tblPr.TableBorders ?? tblPr.AppendChild(new TableBorders());
+        var borders = tblPr.TableBorders;
+        if (borders == null)
+        {
+            borders = new TableBorders();
+            InsertTblPrChildInOrder(tblPr, borders);
+        }
         var (style, size, color, space) = ParseBorderValue(value);
         var sf = ParseBorderShadowFrame(value);
         // BUG-DUMP-R41-2: harvest the theme key=val tail once; passed to every
