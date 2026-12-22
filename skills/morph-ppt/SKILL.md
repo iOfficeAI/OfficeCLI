@@ -365,38 +365,42 @@ Run `officecli view "$FILE" html` and Read the returned HTML path. For every sli
   ```
   Any line printed = actor stuck visible. `final-check` misses this — only the loop + Read HTML do.
 
-- **5b-morph-2 — Adjacent slides have identical spatial composition (no motion).** Hard rule: between every morph pair, ≥ 3 DIFFERENT `!!`-prefixed shapes must each differ by ≥ 1 of {x, y, width, height, rotation, font-size}. Proof loop (dump both slides, diff same-name shapes, count differing shapes):
+- **5b-morph-2 — Adjacent slides have identical spatial composition (no motion).** Hard rule: between every morph pair, ≥ 3 DIFFERENT paired `!!` shapes must each differ by ≥ 1 of {x, y, width, height, rotation, font-size}. Proof loop (dump both slides, diff same-name shapes, count differing shapes). `!!#sN-*` names are skipped: that is per-slide content the morph transition auto-prefixed (M-1), and ghosting it is not scene motion. Slides without a morph transition are skipped too:
   ```bash
-  for K in 1 2 3 4; do
+  NSLIDES=$(officecli query "$FILE" slide --json | jq '.data.results | length')
+  for K in $(seq 1 $((NSLIDES-1))); do
+    officecli get "$FILE" "/slide[$((K+1))]" --depth 0 --json | \
+      jq -e '.data.results[0].format.transition // "" | startswith("morph")' >/dev/null || continue
     A=$(officecli get "$FILE" "/slide[$K]" --depth 1 --json | \
-      jq -r '.data.results[0].children[]? | select(.format.name? // "" | startswith("!!")) |
+      jq -r '.data.results[0].children[]? | select(.format.name? // "" | startswith("!!") and (startswith("!!#") | not)) |
         "\(.format.name)|\(.format.x)|\(.format.y)|\(.format.width)|\(.format.height)|\(.format.rotation // 0)"')
     B=$(officecli get "$FILE" "/slide[$((K+1))]" --depth 1 --json | \
-      jq -r '.data.results[0].children[]? | select(.format.name? // "" | startswith("!!")) |
+      jq -r '.data.results[0].children[]? | select(.format.name? // "" | startswith("!!") and (startswith("!!#") | not)) |
         "\(.format.name)|\(.format.x)|\(.format.y)|\(.format.width)|\(.format.height)|\(.format.rotation // 0)"')
     VARIES=$(diff <(echo "$A") <(echo "$B") | grep -c '^[<>]')
     if [ "$VARIES" -lt 6 ]; then echo "pair $K→$((K+1)) FLAT: only $VARIES diff-lines (need ≥ 6 = 3 shapes × 2 sides)"; fi
   done
   ```
 
-- **5b-morph-3 — Morph-pair name mismatches.** Adjacent slides must share at least 2 `!!`-prefixed names exactly. Proof (note: children live at `.data.results[0].children[]` — bare `.data.children[]` returns null):
+- **5b-morph-3 — Morph-pair name mismatches.** Adjacent slides must share at least 2 `!!` names exactly, not counting auto-prefixed `!!#sN-*` content. Proof (note: children live at `.data.results[0].children[]` — bare `.data.children[]` returns null):
   ```bash
-  for N in 1 2 3 4 5; do
+  NSLIDES=$(officecli query "$FILE" slide --json | jq '.data.results | length')
+  for N in $(seq 1 $NSLIDES); do
     echo "--- slide $N ---"
     officecli get "$FILE" "/slide[$N]" --depth 1 --json | \
-      jq -r '.data.results[0].children[]? | select(.format.name? // "" | startswith("!!")) | .format.name'
+      jq -r '.data.results[0].children[]? | select(.format.name? // "" | startswith("!!") and (startswith("!!#") | not)) | .format.name'
   done
   ```
   Visually compare sequential blocks — shared `!!` names between N and N+1 are the morph pairs. Zero overlap = the pair is a plain fade.
 
-- **5b-morph-4 — `#sN-*` lingering on slide N+1 (ghost leak).** Per-slide content MUST be ghosted (`x=36cm`) on the NEXT slide. Loop + filter per N≥2:
+- **5b-morph-4 — `#sN-*` lingering on slide N+1 (ghost leak).** Per-slide content MUST be ghosted (`x=36cm`) on the NEXT slide. On a morph slide the stored name is `!!#sN-*` (M-1), so the filter strips the prefix first. Loop + filter per N≥2:
   ```bash
   NSLIDES=$(officecli query "$FILE" slide --json | jq '.data.results | length')
   for N in $(seq 2 $NSLIDES); do
     PREV=$((N-1))
     officecli get "$FILE" "/slide[$N]" --depth 1 --json | \
       jq -r --arg n "$N" --arg p "$PREV" '.data.results[0].children[]? |
-        select(.format.name? // "" | startswith("#s\($p)-")) |
+        select(.format.name? // "" | ltrimstr("!!") | startswith("#s\($p)-")) |
         select((.format.x // "0cm" | rtrimstr("cm") | tonumber) < 33.87) |
         "slide \($n) leak: \(.format.name) stuck at x=\(.format.x)"'
   done
@@ -488,7 +492,7 @@ Base pptx bugs C-P-1..7 (hyperlink rPr, chart ChartShapeProperties warning, anim
 
 | # | Symptom | Workaround |
 |---|---|---|
-| **M-1** | After `officecli set '/slide[N]' --prop transition=morph`, every shape on that slide has `!!` auto-prepended to its name (`#s1-title` → `!!#s1-title`). The readback name is the prefixed form. **Selector filter caveat:** after auto-prefix, `!!#sN-caption` coexists alongside `!!actor-*` — filtering "scene actors" in `jq` with `startswith("!!")` produces false matches on auto-prefixed content. Always filter with `startswith("!!actor-")` or `startswith("!!scene-")`, never bare `startswith("!!")`. | `@name=` path selectors **still resolve** — `/slide[N]/shape[@name=#s1-title]` returns the shape (matching is suffix/prefix-tolerant), so no path rewrite is needed. When you need the prefixed name in a jq filter, account for the leading `!!`. |
+| **M-1** | After `officecli set '/slide[N]' --prop transition=morph`, every shape on that slide has `!!` auto-prepended to its name (`#s1-title` → `!!#s1-title`). The readback name is the prefixed form. **Selector filter caveat:** after auto-prefix, `!!#sN-caption` coexists alongside `!!actor-*` — filtering "scene actors" in `jq` with `startswith("!!")` produces false matches on auto-prefixed content. Filter with `startswith("!!actor-")` / `startswith("!!scene-")`, or exclude `!!#` names to keep every paired shape; never bare `startswith("!!")`. | `@name=` path selectors **still resolve** — `/slide[N]/shape[@name=#s1-title]` returns the shape (matching is suffix/prefix-tolerant), so no path rewrite is needed. When you need the prefixed name in a jq filter, account for the leading `!!`. |
 | **M-2 🚨** | **Ghost accumulation — `!!actor-*` introduced on slide 3 stays visible on slides 4, 5, 6 unless EXPLICITLY ghosted every page.** `final-check` helper detects this and rejects if ghost count > 50. | **MANDATORY per-slide rule:** After you add new content to a slide, immediately set ALL active `!!actor-*` from previous slides to `x=36cm` (or explicitly position them visible if they belong in the current context). Example: `officecli set /slide[4]/shape[@name=!!actor-ring] --prop x=36cm`. Run after EVERY slide addition, not just at the end. See §Ghost Discipline & Actor Lifecycle below. |
 | **M-3** | Section-transition boundary — on the first slide of a new topic section, previous-section `!!actor-*` shapes visibly linger. No command errors; only visual clutter. | On every section-start slide, explicitly ghost ALL `!!actor-*` from the previous section to `x=36cm`. Scene shapes (`!!scene-*`) stay. |
 | **M-4** | Agents sometimes invent `morph.duration=` / `transition.delay=` as independent props — they are rejected as UNSUPPORTED. | Use the combined shorthand on the `transition` prop: `transition=morph-slow` / `-fast`, or `transition=morph-<DUR_MS>` (e.g. `transition=morph-1500`). Both round-trip on readback (`transitionSpeed=slow`, `transitionDuration=1500`). Only beyond what the shorthand exposes (fine control of the raw XML), fall back to `raw-set` on `<p:transition>` — see M-4 example block below. |
