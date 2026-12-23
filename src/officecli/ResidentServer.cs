@@ -1602,6 +1602,7 @@ public class ResidentServer : IDisposable
             GridCols: req.GetIntArg("grid") ?? 0,
             RenderMode: (req.GetArgOrNull("render") ?? "auto").ToLowerInvariant(),
             WithPages: req.GetArgOrNull("page-count") == "true",
+            CssPath: req.GetArgOrNull("css"),
             Json: req.Json);
         var nativeLock = new NativeRenderLock
         {
