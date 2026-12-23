@@ -564,6 +564,13 @@ public partial class ExcelHandler
             // ApplySeriesReferences/numCache builder can honor it.
             var values = new List<double>();
             var blankIndexes = new List<int>();
+            // Present, non-empty cells that are not numbers. They are not zeros:
+            // a column made only of them is refused below (a series of zeros is
+            // never what the caller asked for), and a stray one inside an
+            // otherwise numeric column is treated as blank so the numCache omits
+            // it exactly like an empty cell.
+            var textCells = new List<string>();
+            int numericCount = 0;
             int idx = 0;
             for (int r = dataStartRow; r <= endRow; r++)
             {
@@ -572,11 +579,40 @@ public partial class ExcelHandler
                     || string.IsNullOrEmpty(cellLookup.GetValueOrDefault(cellRef));
                 cellLookup.TryGetValue(cellRef, out var valStr);
                 if (double.TryParse(valStr, System.Globalization.CultureInfo.InvariantCulture, out var num))
+                {
                     values.Add(num);
+                    numericCount++;
+                }
                 else
+                {
                     values.Add(0);
+                    if (!isBlank)
+                    {
+                        textCells.Add(cellRef);
+                        blankIndexes.Add(idx);
+                    }
+                }
                 if (isBlank) blankIndexes.Add(idx);
                 idx++;
+            }
+
+            // A values column with no number in it used to become a series of
+            // zeros with exit 0 and no warning. Refuse it and name the column,
+            // mirroring the sibling guard that names the single-column rule
+            // instead of contradicting the input. Throwing here — before the
+            // series properties are written — leaves no DrawingsPart or chart
+            // part behind on the failed call.
+            if (numericCount == 0 && textCells.Count > 0)
+            {
+                var firstText = cellLookup.GetValueOrDefault(textCells[0]) ?? "";
+                var columnLabel = hasHeaderRow && !string.IsNullOrEmpty(seriesName)
+                    ? $"column {colName} (\"{seriesName}\")"
+                    : $"column {colName}";
+                throw new ArgumentException(
+                    $"dataRange {columnLabel} holds no number: every cell in " +
+                    $"{rangeSheetName}!${colName}${dataStartRow}:${colName}${endRow} is text " +
+                    $"({textCells[0]} = \"{firstText}\"). A chart series needs numeric values — " +
+                    $"correct the column, or leave it out of the dataRange.");
             }
 
             // Set up cell references in properties for ApplySeriesReferences
@@ -720,9 +756,39 @@ public partial class ExcelHandler
 
             var cells = ResolveRangeToCellValues(rangeRef, defaultSheetName);
             if (cells == null) continue;
-            var values = cells.Select(v =>
-                double.TryParse(v, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : 0)
-                .ToArray();
+            // Same rule as the dataRange path: a text cell is not a zero. A
+            // range holding no number at all is refused and named rather than
+            // plotted as a series of zeros; a stray text cell inside a numeric
+            // range is recorded as blank so the numCache omits it like an
+            // empty cell.
+            var values = new double[cells.Count];
+            var textCells = new List<int>();
+            var blankIndexes = new List<int>();
+            int numericCount = 0;
+            for (int ci = 0; ci < cells.Count; ci++)
+            {
+                if (double.TryParse(cells[ci], System.Globalization.CultureInfo.InvariantCulture, out var n))
+                {
+                    values[ci] = n;
+                    numericCount++;
+                }
+                else if (!string.IsNullOrEmpty(cells[ci]))
+                {
+                    textCells.Add(ci);
+                    blankIndexes.Add(ci);
+                }
+            }
+            if (numericCount == 0 && textCells.Count > 0)
+                throw new ArgumentException(
+                    $"series{i} values range {rangeRef} holds no number: every cell is text " +
+                    $"(\"{cells[textCells[0]]}\"). A chart series needs numeric values — " +
+                    $"correct the range, or pass the values literally (series{i}=1,2,3).");
+            // Reaching here means a range reference was resolved, so the built
+            // series carries a numRef and the builder reads these indexes on its
+            // numCache rewrite — same key and same gate as the dataRange path
+            // above (which also writes it unconditionally when blanks exist).
+            if (blankIndexes.Count > 0)
+                properties[$"series{i}._blankIndexes"] = string.Join(",", blankIndexes);
             seriesData[i - 1] = (seriesData[i - 1].name, values);
         }
 
