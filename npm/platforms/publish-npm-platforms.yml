@@ -1,0 +1,129 @@
+# This file belongs at .github/workflows/publish-npm-platforms.yml. It is here
+# because a contributor's token cannot create a file under .github/workflows/,
+# so the move is the one step left for whoever merges this:
+#     git mv npm/platforms/publish-npm-platforms.yml .github/workflows/
+# Nothing in it depends on its location; it is inert until that happens.
+
+name: Publish npm platform packages
+
+# Publishes one npm package per release asset — @officecli/officecli-darwin-arm64,
+# -linux-x64-musl, -win32-arm64 and so on — each carrying the binary for exactly
+# its own platform. @officecli/officecli lists them as optionalDependencies, so
+# npm installs the one that matches the machine and skips the rest, and the
+# binary then arrives with the package instead of being downloaded from
+# d.officecli.ai afterwards. That is what lets the CLI be installed where the
+# mirror and GitHub are unreachable (an air-gapped VM, a sandboxed agent
+# runtime).
+#
+# This runs beside publish-npm.yml, on the same `release: published` event, so
+# the two race: publish-npm.yml may publish the wrapper package before these
+# exist. That race is harmless — a missing optionalDependency is skipped by npm
+# and the installer falls back to downloading, exactly as before this change —
+# and it settles as soon as both workflows finish.
+#
+# Auth: npm Trusted Publishing (OIDC), no NPM_TOKEN. A trusted publisher must be
+# configured on npmjs.com for EVERY package below, and a package that does not
+# exist yet cannot be created by OIDC at all, so its very first publish is
+# manual. Until then this workflow skips that leg and reports it as a notice.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish (X.Y.Z). Required for manual runs.'
+        required: true
+      dist_tag:
+        description: 'npm dist-tag (default: latest). Use e.g. "test" for a prerelease that must not move latest.'
+        required: false
+        default: 'latest'
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write   # OIDC token for npm trusted publishing
+      contents: read    # download the release assets
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: darwin-arm64
+            asset: officecli-mac-arm64
+          - platform: darwin-x64
+            asset: officecli-mac-x64
+          - platform: linux-x64
+            asset: officecli-linux-x64
+          - platform: linux-arm64
+            asset: officecli-linux-arm64
+          - platform: linux-x64-musl
+            asset: officecli-linux-alpine-x64
+          - platform: linux-arm64-musl
+            asset: officecli-linux-alpine-arm64
+          - platform: win32-x64
+            asset: officecli-win-x64.exe
+          - platform: win32-arm64
+            asset: officecli-win-arm64.exe
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Upgrade npm (trusted publishing + provenance need >= 11.5.1)
+        # Same pin as publish-npm.yml: npm 12.0.0 ships a broken provenance path.
+        run: npm install -g npm@11
+
+      - name: Resolve version
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            V="${{ github.event.release.tag_name }}"
+          else
+            V="${{ github.event.inputs.version }}"
+          fi
+          V="${V#v}"
+          if ! printf '%s' "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-].*)?$'; then
+            echo "Invalid or missing version: '$V'"
+            exit 1
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "Publishing ${{ matrix.platform }} for $V"
+
+      - name: Download the release asset for this platform
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "v${{ steps.ver.outputs.version }}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "${{ matrix.asset }}" \
+            --dir asset
+          ls -l asset
+
+      - name: Assemble the package
+        run: |
+          node npm/platforms/assemble.js \
+            --platform "${{ matrix.platform }}" \
+            --asset "asset/${{ matrix.asset }}" \
+            --version "${{ steps.ver.outputs.version }}" \
+            --out pkg
+
+      - name: Publish to npm
+        working-directory: pkg
+        run: |
+          PKG="$(node -p "require('./package.json').name")"
+          TAG='${{ github.event.inputs.dist_tag }}'
+          [ -z "$TAG" ] && TAG='latest'
+          # A brand-new package can't be created by trusted publishing (OIDC) —
+          # skip (green) until its one-time manual first publish creates it.
+          if npm view "$PKG" version >/dev/null 2>&1; then
+            npm publish --provenance --access public --tag "$TAG"
+          else
+            echo "::notice::$PKG does not exist on npm yet — first publish must be manual; skipping."
+          fi

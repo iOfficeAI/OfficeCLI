@@ -1,11 +1,13 @@
 'use strict';
 
 // Shared installer logic for the @officecli/officecli (and @aionui/officecli)
-// npm packages. The package itself ships no native code: on install it fetches
-// the platform binary from the SAME release mirror install.sh uses
-// (d.officecli.ai primary, GitHub releases fallback), pinned to the IMMUTABLE
-// versioned path so a freshly-published release never collides with a CDN-cached
-// `latest`. Asset names and the mirror/fallback order mirror install.sh exactly.
+// npm packages. The wrapper package itself ships no native code. The binary may
+// already be on disk — a per-platform package can carry it (see PLATFORMS
+// below), in which case nothing is fetched. Otherwise the binary is downloaded
+// from the SAME release mirror install.sh uses (d.officecli.ai primary, GitHub
+// releases fallback), pinned to the IMMUTABLE versioned path so a
+// freshly-published release never collides with a CDN-cached `latest`. Asset
+// names and the mirror/fallback order mirror install.sh exactly.
 
 const fs = require('fs');
 const os = require('os');
@@ -30,6 +32,65 @@ const PKG_ROOT = path.join(__dirname, '..');
 // ignores `bin/`, and keeping the download target out of bin/ avoids any
 // collision with the launcher shim.
 const BIN_DIR = path.join(PKG_ROOT, 'vendor');
+
+// Each release asset is also published as its own npm package, and the wrapper
+// lists them as optionalDependencies: npm installs exactly the one whose
+// os/cpu/libc match this machine, so the binary arrives WITH the package and
+// nothing has to be downloaded — at install time or at first run. That is what
+// makes an install work where the mirror and GitHub are unreachable. npm skips
+// an optional dependency it cannot install, so this is additive: with no
+// platform package present, everything below behaves exactly as it did before.
+const PLATFORM_PACKAGE_PREFIX = '@officecli/officecli-';
+
+// One row per release asset — the names build.yml publishes. `name` is the
+// package suffix; os/cpu/libc are npm's own selection fields. `libc` needs
+// npm >= 10.4: older npm ignores it and installs both Linux variants, which is
+// harmless, because detectAsset() still picks the one this machine can run.
+const PLATFORMS = {
+  'officecli-mac-arm64': { name: 'darwin-arm64', os: 'darwin', cpu: 'arm64' },
+  'officecli-mac-x64': { name: 'darwin-x64', os: 'darwin', cpu: 'x64' },
+  'officecli-linux-x64': { name: 'linux-x64', os: 'linux', cpu: 'x64', libc: 'glibc' },
+  'officecli-linux-arm64': { name: 'linux-arm64', os: 'linux', cpu: 'arm64', libc: 'glibc' },
+  'officecli-linux-alpine-x64': { name: 'linux-x64-musl', os: 'linux', cpu: 'x64', libc: 'musl' },
+  'officecli-linux-alpine-arm64': { name: 'linux-arm64-musl', os: 'linux', cpu: 'arm64', libc: 'musl' },
+  'officecli-win-x64.exe': { name: 'win32-x64', os: 'win32', cpu: 'x64' },
+  'officecli-win-arm64.exe': { name: 'win32-arm64', os: 'win32', cpu: 'arm64' }
+};
+
+// Written by npm/platforms/assemble.js, which reads this table rather than
+// keeping a second copy of it.
+const PLATFORMS_BY_NAME = {};
+for (const asset of Object.keys(PLATFORMS)) {
+  PLATFORMS_BY_NAME[PLATFORMS[asset].name] = PLATFORMS[asset];
+}
+
+// Where the bundled binary sits on this machine, or null when no platform
+// package is installed for it.
+function bundledBinaryPath() {
+  let asset;
+  try {
+    asset = detectAsset();
+  } catch (_) {
+    return null; // unsupported platform: the download path reports it
+  }
+  const platform = PLATFORMS[asset];
+  if (!platform) return null;
+  const pkg = PLATFORM_PACKAGE_PREFIX + platform.name;
+  let manifest;
+  try {
+    // Resolve the package's manifest rather than the executable: a file inside
+    // a package is reachable by path only when the package declares it, and a
+    // binary has no place in an `exports` map.
+    manifest = require.resolve(pkg + '/package.json', { paths: [__dirname] });
+  } catch (_) {
+    return null;
+  }
+  const candidate = path.join(path.dirname(manifest), 'bin', binaryName());
+  try {
+    if (fs.statSync(candidate).size > 0) return candidate;
+  } catch (_) { /* package present but empty */ }
+  return null;
+}
 
 function log(msg) {
   // postinstall output goes to stderr so it never pollutes a command's stdout.
@@ -85,7 +146,10 @@ function binaryName() {
 }
 
 function binaryPath() {
-  return path.join(BIN_DIR, binaryName());
+  // Bundled first: when a platform package is installed there is nothing to
+  // download, which is the whole point of it. The launcher shim calls this and
+  // execs what it gets, so the two paths need no other difference.
+  return bundledBinaryPath() || path.join(BIN_DIR, binaryName());
 }
 
 function assetUrls(asset) {
@@ -246,7 +310,11 @@ async function ensureBinary() {
 module.exports = {
   ensureBinary: ensureBinary,
   binaryPath: binaryPath,
+  bundledBinaryPath: bundledBinaryPath,
   detectAsset: detectAsset,
+  PLATFORMS: PLATFORMS,
+  PLATFORMS_BY_NAME: PLATFORMS_BY_NAME,
+  PLATFORM_PACKAGE_PREFIX: PLATFORM_PACKAGE_PREFIX,
   VERSION: VERSION,
   TAG: TAG
 };
