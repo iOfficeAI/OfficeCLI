@@ -2827,7 +2827,8 @@ public partial class PowerPointHandler
             "flowChartOnlineStorage" => "border-radius:50% 0 0 50%",
             "flowChartOfflineStorage" => "clip-path:polygon(0 0,100% 0,50% 100%)",
             "flowChartMagneticDisk" => "border-radius:50%/20%",
-            "flowChartConnector" or "flowChartOffpageConnector" => "border-radius:50%",
+            "flowChartConnector" => "border-radius:50%",
+            "flowChartOffpageConnector" => "clip-path:polygon(0 0,100% 0,100% 80%,50% 100%,0 80%)",
 
             // Block arrows (curved)
             "curvedRightArrow" => "clip-path:polygon(0% 85%,0% 55%,2% 40%,6% 28%,12% 19%,20% 13%,30% 10%,70% 10%,70% 0%,100% 20%,70% 40%,70% 30%,40% 30%,32% 33%,26% 38%,22% 45%,20% 55%,20% 85%)",
