@@ -177,7 +177,7 @@ internal static partial class ChartHelper
         chartPart.ChartSpace!.Save();
     }
 
-    private static C.StringCache BuildStringCacheFromLabels(IReadOnlyList<string> labels)
+    internal static C.StringCache BuildStringCacheFromLabels(IReadOnlyList<string> labels)
     {
         var cache = new C.StringCache(new C.PointCount { Val = (uint)labels.Count });
         for (int i = 0; i < labels.Count; i++)
