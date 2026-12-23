@@ -97,17 +97,18 @@ public partial class ExcelHandler
         List<(string Name, WorksheetPart Part)> worksheets,
         Dictionary<string, (SheetData sd, Core.FormulaEvaluator ev, Dictionary<string, Cell> idx)> sheetCtx)
     {
-        var bang = formula.IndexOf('!');
+        var bang = formula.LastIndexOf('!');
         if (bang <= 0) return null;
         var sheetPart = formula[..bang].Trim();
         if (sheetPart.StartsWith('\'') && sheetPart.EndsWith('\''))
             sheetPart = sheetPart[1..^1].Replace("''", "'");
         // Multi-area / 3D refs (contain a colon in the sheet portion or a comma)
         // are out of scope.
-        if (sheetPart.Contains(':') || formula.Contains(',')) return null;
+        if (sheetPart.Contains(':')) return null;
         var rangePart = formula[(bang + 1)..].Replace("$", "");
 
         var parts = rangePart.Split(':');
+        if (parts.Length > 2) return null;
         var first = parts[0];
         var last = parts.Length > 1 ? parts[1] : parts[0];
         if (!System.Text.RegularExpressions.Regex.IsMatch(first, "^[A-Z]+\\d+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return null;
