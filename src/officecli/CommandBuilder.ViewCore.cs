@@ -412,6 +412,19 @@ static partial class CommandBuilder
                         Suggestion = "Use a data-path the HTML preview emits (xlsx: 'Sheet1!A1:C3' within the sheet's used area; pptx: '/slide[N]/shape[K]'; docx: '/body/table[N]' or '/body/p[N]'). `query` lists element paths.",
                     };
                 }
+                if (!r.Ok && r.LaunchFailed)
+                {
+                    // Found but could not start is not a missing installation:
+                    // "install a browser" would be advice the user cannot take
+                    // (issue #678). Name it as a launch failure and keep the
+                    // underlying error.
+                    throw new OfficeCli.Core.CliException(
+                        $"A headless browser was found but failed to start ({r.Backend}), so no screenshot was produced. "
+                        + "This is a launch failure, not a missing installation - check that the browser can start in this environment "
+                        + "(for example a writable HOME or temp directory for its profile, or a sandbox policy that permits it)."
+                        + (r.Error != null ? $" Last error: {r.Error}" : ""))
+                    { Code = "screenshot_backend_failed" };
+                }
                 if (!r.Ok)
                 {
                     throw new OfficeCli.Core.CliException(
