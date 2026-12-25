@@ -1138,16 +1138,30 @@ internal static partial class PivotTableHelper
         try
         {
 
-        // 4. Create PivotTableCacheDefinitionPart at workbook level — or
+        // 4. Create PivotTablePart at worksheet level first. The cache part
+        // below must be added as ITS child (not directly to workbookPart) so
+        // the SDK's default target path "../pivotCache" resolves against
+        // xl/pivotTables/pivotTable.xml → xl/pivotCache/... . Adding the
+        // cache straight to workbookPart resolves "../pivotCache" against
+        // xl/workbook.xml → /pivotCache/... at the package root, which
+        // Excel / strict OOXML consumers reject.
+        pivotPart = targetSheet.AddNewPart<PivotTablePart>();
+
+        // 4b. Create PivotTableCacheDefinitionPart at workbook level — or
         // reuse the existing one if any pivot already references the same
         // source (design change: cache sharing).
         if (reusedCache)
         {
             cachePart = sharedExistingCache!;
+            // Link this pivot to the shared cache.
+            pivotPart.AddPart(cachePart);
         }
         else
         {
-            cachePart = workbookPart.AddNewPart<PivotTableCacheDefinitionPart>();
+            cachePart = pivotPart.AddNewPart<PivotTableCacheDefinitionPart>();
+            // Workbook-level relationship that <pivotCache r:id="..."/> in
+            // workbook.xml points at.
+            workbookPart.AddPart(cachePart);
         }
         var cacheRelId = workbookPart.GetIdOfPart(cachePart);
 
@@ -1243,10 +1257,9 @@ internal static partial class PivotTableHelper
             workbook.Save();
         }
 
-        // 5. Create PivotTablePart at worksheet level
-        pivotPart = targetSheet.AddNewPart<PivotTablePart>();
-        // Link pivot table to cache definition
-        pivotPart.AddPart(cachePart);
+        // 5. pivotPart was created in step 4 (parent of the cache part).
+        // pivotTable.xml.rels already links it to cachePart through
+        // AddNewPart (new cache) or AddPart (shared cache).
 
         string pivotName;
         if (properties.TryGetValue("name", out var explicitName) && !string.IsNullOrEmpty(explicitName))

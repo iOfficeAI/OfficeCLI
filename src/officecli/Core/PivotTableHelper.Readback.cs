@@ -495,14 +495,13 @@ internal static partial class PivotTableHelper
         int referrers = CountCacheReferrers(workbookPart, cachePart);
         if (referrers > 1)
         {
-            var clonedCache = CloneCachePartForCoW(workbookPart, cachePart);
             // Switch the pivot from the shared cache to its own clone.
             // PivotTablePart can hold only one PivotTableCacheDefinitionPart
-            // child; DeletePart on the container removes the rel link
-            // without destroying the part (it remains live under workbookPart
-            // and continues to serve sibling pivots).
+            // child, so detach the original first; DeletePart on the container
+            // only removes the rel link without destroying the part (it
+            // remains live under workbookPart and serves sibling pivots).
             try { pivotPart.DeletePart(cachePart); } catch { /* best-effort */ }
-            pivotPart.AddPart(clonedCache);
+            var clonedCache = CloneCachePartForCoW(workbookPart, pivotPart, cachePart);
             // Update pivotDef.cacheId to the cloned cache's id.
             var newCacheId = GetCacheIdForPart(workbookPart, clonedCache);
             if (newCacheId.HasValue && pivotPart.PivotTableDefinition != null)
