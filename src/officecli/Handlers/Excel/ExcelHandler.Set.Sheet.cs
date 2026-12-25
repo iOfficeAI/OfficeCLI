@@ -545,6 +545,10 @@ public partial class ExcelHandler
                             && Math.Abs(tt) >= OfficeCli.Core.ParseHelpers.ExcelTintEpsilon)
                             tabColor.Tint = tt;
                         sheetPr.AppendChild(tabColor);
+                        // CT_SheetPr sequence: tabColor, outlinePr, pageSetUpPr.
+                        // Place explicitly so setting tabColor after fitToPage
+                        // doesn't append it past an existing pageSetUpPr.
+                        SchemaOrder.Place(sheetPr, tabColor);
                     }
                     break;
                 }
@@ -945,6 +949,8 @@ public partial class ExcelHandler
                     {
                         psp = new PageSetupProperties();
                         sheetPr.AppendChild(psp);
+                        // CT_SheetPr sequence: tabColor, outlinePr, pageSetUpPr.
+                        SchemaOrder.Place(sheetPr, psp);
                     }
                     psp.FitToPage = true;
 
