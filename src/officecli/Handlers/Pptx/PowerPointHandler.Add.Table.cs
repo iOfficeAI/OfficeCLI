@@ -177,6 +177,10 @@ public partial class PowerPointHandler
                     tableGrid.Append(new Drawing.GridColumn { Width = w });
                 }
                 table.Append(tableGrid);
+                // CONSISTENCY(table-frame-sync): PowerPoint draws the table as wide
+                // as its columns, so colWidths wins over `width` (as in Set).
+                if (explicitColWidths != null)
+                    graphicFrame.Transform.Extents!.Cx = tableGrid.Elements<Drawing.GridColumn>().Sum(gc => gc.Width!.Value);
 
                 // Parse optional fill colors for header/body rows.
                 // CONSISTENCY(add-set-parity): keep the raw user value and apply it
