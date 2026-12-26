@@ -196,26 +196,38 @@ public partial class PowerPointHandler
                     effectiveReplace = matchObjs[i].Result(replace);
                 }
 
+                var editEnd = matchEnd;
+                var replacement = effectiveReplace.AsSpan();
+                while (editEnd > matchStart + 1 && !replacement.IsEmpty && fullText[editEnd - 1] == replacement[^1])
+                {
+                    editEnd--;
+                    replacement = replacement[..^1];
+                }
+
+                var prefix = fullText.AsSpan(matchStart, Math.Max(0, editEnd - matchStart - 1)).CommonPrefixLength(replacement);
+                var editStart = matchStart + prefix;
+                replacement = replacement[prefix..];
+
                 // Replace text in affected runs
                 var currentRunTexts = BuildPptRunTexts(para);
                 bool first = true;
                 foreach (var rt in currentRunTexts)
                 {
-                    if (rt.End <= matchStart || rt.Start >= matchEnd)
+                    if (rt.End <= editStart || rt.Start >= editEnd)
                         continue;
 
                     var textStr = rt.TextElement.Text ?? "";
-                    var localStart = Math.Max(0, matchStart - rt.Start);
-                    var localEnd = Math.Min(textStr.Length, matchEnd - rt.Start);
+                    var localStart = Math.Max(0, editStart - rt.Start);
+                    var localEnd = Math.Min(textStr.Length, editEnd - rt.Start);
 
                     if (first)
                     {
-                        rt.TextElement.Text = textStr[..localStart] + effectiveReplace + textStr[localEnd..];
+                        rt.TextElement.Text = string.Concat(textStr.AsSpan(0, localStart), replacement, textStr.AsSpan(localEnd));
                         first = false;
                     }
                     else
                     {
-                        rt.TextElement.Text = textStr[..Math.Max(0, matchStart - rt.Start)] + textStr[localEnd..];
+                        rt.TextElement.Text = textStr[..localStart] + textStr[localEnd..];
                     }
                 }
 
