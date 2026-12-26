@@ -81,21 +81,27 @@ public static class DocumentHandlerFactory
         // command exits right after the read; a resident is bound to one file).
         string openTarget = filePath;
         string? repairTemp = null;
+        var strippedRels = new List<(string Part, string RelId, string Target)>();
+        IDocumentHandler WithStrippedRels(IDocumentHandler h)
+        {
+            if (h is PowerPointHandler ppt) ppt.StrippedDanglingRels = strippedRels;
+            return h;
+        }
         if (IsNativeOoxml(ext) && HasDanglingInternalRels(filePath))
         {
             if (editable)
-                StripDanglingPackageRels(filePath);
+                strippedRels.AddRange(StripDanglingPackageRels(filePath));
             else
             {
                 repairTemp = CreateReadOnlyRepairCopy(filePath);
                 openTarget = repairTemp;
-                StripDanglingPackageRels(repairTemp);
+                strippedRels.AddRange(StripDanglingPackageRels(repairTemp));
             }
         }
 
         try
         {
-            var handler = OpenHandler(openTarget, ext, editable);
+            var handler = WithStrippedRels(OpenHandler(openTarget, ext, editable));
             if (repairTemp != null) RegisterReadOnlyRepairTemp(repairTemp);
             return handler;
         }
@@ -108,11 +114,11 @@ public static class DocumentHandlerFactory
             if (editable)
             {
                 FixXmlEncoding(filePath);
-                return OpenHandler(filePath, ext, editable);
+                return WithStrippedRels(OpenHandler(filePath, ext, editable));
             }
             repairTemp ??= CreateReadOnlyRepairCopy(filePath);
             FixXmlEncoding(repairTemp);
-            var handler = OpenHandler(repairTemp, ext, editable);
+            var handler = WithStrippedRels(OpenHandler(repairTemp, ext, editable));
             RegisterReadOnlyRepairTemp(repairTemp);
             return handler;
         }
@@ -127,12 +133,12 @@ public static class DocumentHandlerFactory
             // FixXmlEncoding repair-and-retry path above, source vs temp per mode.
             if (editable)
             {
-                StripDanglingPackageRels(filePath);
-                return OpenHandler(filePath, ext, editable);
+                strippedRels.AddRange(StripDanglingPackageRels(filePath));
+                return WithStrippedRels(OpenHandler(filePath, ext, editable));
             }
             repairTemp ??= CreateReadOnlyRepairCopy(filePath);
-            StripDanglingPackageRels(repairTemp);
-            var handler = OpenHandler(repairTemp, ext, editable);
+            strippedRels.AddRange(StripDanglingPackageRels(repairTemp));
+            var handler = WithStrippedRels(OpenHandler(repairTemp, ext, editable));
             RegisterReadOnlyRepairTemp(repairTemp);
             return handler;
         }
@@ -584,8 +590,9 @@ public static class DocumentHandlerFactory
         }
     }
 
-    private static void StripDanglingPackageRels(string filePath)
+    private static List<(string Part, string RelId, string Target)> StripDanglingPackageRels(string filePath)
     {
+        var stripped = new List<(string, string, string)>();
         using var zip = ZipFile.Open(filePath, ZipArchiveMode.Update);
         var names = new HashSet<string>(zip.Entries.Select(e => e.FullName), StringComparer.OrdinalIgnoreCase);
         foreach (var entry in zip.Entries.ToList())
@@ -605,6 +612,10 @@ public static class DocumentHandlerFactory
                 var resolved = ResolveInternalRelTarget(rel, baseDir);
                 if (resolved != null && !names.Contains(resolved))
                 {
+                    // "x/_rels/y.xml.rels" belongs to part "x/y.xml"
+                    var owner = Path.GetFileNameWithoutExtension(entry.FullName);
+                    stripped.Add((baseDir.Length > 0 ? $"{baseDir}/{owner}" : owner,
+                        (string?)rel.Attribute("Id") ?? "", resolved));
                     rel.Remove();
                     changed = true;
                 }
@@ -617,6 +628,7 @@ public static class DocumentHandlerFactory
                 ? xdoc.Declaration + xdoc.ToString(System.Xml.Linq.SaveOptions.DisableFormatting)
                 : xdoc.ToString(System.Xml.Linq.SaveOptions.DisableFormatting));
         }
+        return stripped;
     }
 
     /// <summary>

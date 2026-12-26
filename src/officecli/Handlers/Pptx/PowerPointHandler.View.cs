@@ -520,6 +520,12 @@ public partial class PowerPointHandler
         return true;
     }
 
+    /// <summary>
+    /// Relationships removed when the file was opened because their target part
+    /// is missing: owning part, rId, missing target (part names without '/').
+    /// </summary>
+    internal IReadOnlyList<(string Part, string RelId, string Target)> StrippedDanglingRels { get; set; } = [];
+
     public List<DocumentIssue> ViewAsIssues(string? issueType = null, int? limit = null)
     {
         var issues = new List<DocumentIssue>();
@@ -627,6 +633,16 @@ public partial class PowerPointHandler
                 }
             }
             catch { /* probe is best-effort; never break view issues */ }
+
+            // Opening the file already stripped relationships whose target is
+            // missing (DocumentHandlerFactory's dangling-rel repair), so they are
+            // no longer in the rels read above; the factory hands them over.
+            foreach (var (part, id, target) in StrippedDanglingRels)
+            {
+                if (!string.Equals(part, slidePart.Uri.OriginalString.TrimStart('/'), StringComparison.OrdinalIgnoreCase)) continue;
+                declaredRelIds.Add(id);
+                brokenRelIds[id] = target;
+            }
 
             // Resident-mode parity: when a chart/picture/etc. is added via the
             // long-lived resident, the new IdPartPair lives in the SDK's
