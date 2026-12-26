@@ -849,12 +849,10 @@ public partial class WordHandler
                                 Edit = new EnumValue<DocumentProtectionValues>(editValue),
                                 Enforcement = new OnOffValue(enforce)
                             };
-                            // CONSISTENCY(settings-schema-order): w:documentProtection
-                            // must precede w:compat / w:charSpacingControl in w:settings
-                            // (CT_Settings sequence). Plain AppendChild lands after
-                            // any pre-existing compat block and fails OOXML validation
-                            // (R12 minor). Reuse the existing helper.
-                            InsertBeforeCompatibility(protSettingsPart.Settings, prot);
+                            // CONSISTENCY(settings-schema-order): AddChild places it by
+                            // the CT_Settings particle order, before defaultTabStop,
+                            // compat and everything else that must follow it.
+                            protSettingsPart.Settings.AddChild(prot);
                         }
                     }
 

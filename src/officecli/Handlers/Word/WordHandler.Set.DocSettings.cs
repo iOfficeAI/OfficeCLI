@@ -308,24 +308,6 @@ public partial class WordHandler
             settings.AddChild(new T()); // AddChild respects OOXML schema particle order
     }
 
-    /// <summary>
-    /// Insert an element at the schema-correct position in w:settings.
-    /// Most settings elements must precede w:charSpacingControl and w:compat in the OOXML schema.
-    /// Inserts before the first of CharacterSpacingControl or Compatibility if present,
-    /// otherwise appends.
-    /// </summary>
-    private static void InsertBeforeCompatibility(Settings settings, DocumentFormat.OpenXml.OpenXmlElement elem)
-    {
-        // Find the earliest anchor (charSpacingControl comes before compat in schema,
-        // and most other settings come before charSpacingControl)
-        var anchor = (DocumentFormat.OpenXml.OpenXmlElement?)settings.GetFirstChild<CharacterSpacingControl>()
-            ?? settings.GetFirstChild<Compatibility>();
-        if (anchor != null)
-            anchor.InsertBeforeSelf(elem);
-        else
-            settings.AppendChild(elem);
-    }
-
     private Settings EnsureSettings()
     {
         var mainPart = _doc.MainDocumentPart!;
