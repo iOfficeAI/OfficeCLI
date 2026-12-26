@@ -332,7 +332,8 @@ public partial class WordHandler
         string txbx =
             "<wps:txbx><w:txbxContent><w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr>" +
             $"<w:r><w:rPr>{rFonts}<w:sz w:val=\"{szHalfPt}\"/><w:szCs w:val=\"{szHalfPt}\"/></w:rPr>" +
-            $"<w:t xml:space=\"preserve\">{SecurityElement.Escape(text)}</w:t></w:r></w:p></w:txbxContent></wps:txbx>";
+            string.Join("<w:br/>", text.Split('\n').Select(l => $"<w:t xml:space=\"preserve\">{SecurityElement.Escape(l)}</w:t>")) +
+            "</w:r></w:p></w:txbxContent></wps:txbx>";
         // Zero the text insets. Word's default insets (~0.25cm L/R, ~0.13cm T/B)
         // are fixed EMU, not scaled — on a fit-shrunk node box (~1cm wide) they
         // eat over half the width, forcing the text to wrap and clip (looks like
@@ -379,8 +380,7 @@ public partial class WordHandler
 
     private static double DiagramLabelWidthCm(string text)
     {
-        double w = 0;
-        foreach (var c in text) w += c > 0x2E80 ? 0.58 : 0.30;
+        double w = text.Split('\n').Max(line => line.Sum(c => c > 0x2E80 ? 0.58 : 0.30));
         return Math.Min(w, 5.0) + 0.4;
     }
 

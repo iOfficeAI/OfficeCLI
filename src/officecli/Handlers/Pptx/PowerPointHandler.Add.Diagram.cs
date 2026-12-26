@@ -327,12 +327,22 @@ public partial class PowerPointHandler
                 LeftInset = 0, TopInset = 0, RightInset = 0, BottomInset = 0,
             },
             new Drawing.ListStyle(),
-            new Drawing.Paragraph(
-                new Drawing.ParagraphProperties { Alignment = Drawing.TextAlignmentTypeValues.Center },
-                new Drawing.Run(
-                    new Drawing.RunProperties { FontSize = fontPt * 100, Language = "en-US" },
-                    new Drawing.Text(text))));
+            BuildDiagramParagraph(text, fontPt));
         return shape;
+    }
+
+    private static Drawing.Paragraph BuildDiagramParagraph(string text, int fontPt)
+    {
+        Drawing.RunProperties RunProps() => new() { FontSize = fontPt * 100, Language = "en-US" };
+        var para = new Drawing.Paragraph(
+            new Drawing.ParagraphProperties { Alignment = Drawing.TextAlignmentTypeValues.Center });
+        var lines = text.Split('\n');
+        for (int i = 0; i < lines.Length; i++)
+        {
+            if (i > 0) para.AppendChild(new Drawing.Break(RunProps()));
+            para.AppendChild(new Drawing.Run(RunProps(), new Drawing.Text(lines[i])));
+        }
+        return para;
     }
 
     private ConnectionShape BuildDiagramConnector(uint id, double x1, double y1, double x2, double y2,
@@ -375,8 +385,7 @@ public partial class PowerPointHandler
 
     private static double DiagramLabelWidthCm(string text)
     {
-        double w = 0;
-        foreach (var c in text) w += c > 0x2E80 ? 0.58 : 0.30;
+        double w = text.Split('\n').Max(line => line.Sum(c => c > 0x2E80 ? 0.58 : 0.30));
         return Math.Min(w, 5.0) + 0.4;
     }
 

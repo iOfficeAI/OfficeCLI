@@ -594,11 +594,17 @@ public static class FlowchartLayout
     // ---- sizing -------------------------------------------------------------
     private static (double w, int lines) TextExtent(string label)
     {
-        double w = 0;
-        foreach (var c in label) w += c > 0x2E80 ? 0.58 : 0.30;
         const double maxLine = 5.0;
-        int lines = Math.Max(1, (int)(w / maxLine) + (w % maxLine != 0 ? 1 : 0));
-        return (Math.Min(w, maxLine), lines);
+        double widest = 0;
+        int lines = 0;
+        foreach (var part in label.Split('\n'))
+        {
+            double w = 0;
+            foreach (var c in part) w += c > 0x2E80 ? 0.58 : 0.30;
+            lines += Math.Max(1, (int)(w / maxLine) + (w % maxLine != 0 ? 1 : 0));
+            widest = Math.Max(widest, w);
+        }
+        return (Math.Min(widest, maxLine), lines);
     }
 
     private static void SizeNode(WNode n)

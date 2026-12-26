@@ -18,7 +18,7 @@ namespace OfficeCli.Core.Diagram;
 ///               A &amp; B --&gt; C &amp; D  (group expansion)
 ///   ignored     subgraph/end/direction/style/class/classDef/linkStyle/click, %% comments
 ///
-/// Unknown tokens degrade to null (edge dropped) — the parser never throws.
+/// Unknown tokens degrade to null (edge dropped, with a warning) — the parser never throws.
 /// </summary>
 public static class MermaidParser
 {
@@ -53,6 +53,8 @@ public static class MermaidParser
     private static readonly Regex MidText = new(@"([-.=]{2,})\s+([^\-.=>|][^>|]*?)\s+([-.=]{2,}[->oxX])");
     private static readonly Regex Directive =
         new(@"^(subgraph|end|direction|click|style|classDef|class|linkStyle)\b", RegexOptions.IgnoreCase);
+    private static readonly Regex Subgraph = new(@"^subgraph\b", RegexOptions.IgnoreCase);
+    private static readonly Regex HtmlBreak = new(@"\s*<br\s*/?>\s*", RegexOptions.IgnoreCase);
     private static readonly Regex DirHeader =
         new(@"^(?:flowchart|graph)\s+(TD|TB|LR|RL|BT)\b", RegexOptions.IgnoreCase);
     private static readonly Regex Header = new(@"^(?:flowchart|graph)\b", RegexOptions.IgnoreCase);
@@ -76,6 +78,10 @@ public static class MermaidParser
                 g.Direction = (d == "LR" || d == "RL") ? FlowDirection.LeftRight : FlowDirection.TopDown;
                 continue;
             }
+            if (Subgraph.IsMatch(s))
+                WarningContext.Report(
+                    $"Diagram grouping '{s}' is not drawn; its nodes are laid out without a frame.",
+                    "diagram_subgraph_ignored");
             if (Header.IsMatch(s) || Directive.IsMatch(s))
                 continue; // header / subgraph / style → no garbage nodes
 
@@ -105,7 +111,7 @@ public static class MermaidParser
 
             for (int i = 0; i < groups.Count - 1; i++)
             {
-                var lbl = labels[i].Trim();
+                var lbl = CleanLabel(labels[i].Trim());
                 foreach (var a in groups[i])
                     foreach (var b in groups[i + 1])
                         g.Edges.Add(new DiagramEdge { From = a, To = b, Label = lbl });
@@ -136,7 +142,7 @@ public static class MermaidParser
             if (!m.Success)
                 continue;
             var id = m.Groups[1].Value;
-            var lbl = m.Groups[2].Value.Trim().Trim('"').Trim('\'');
+            var lbl = CleanLabel(m.Groups[2].Value.Trim().Trim('"').Trim('\''));
             if (lbl.Length == 0)
                 lbl = id;
             var n = g.GetOrAdd(id);
@@ -152,8 +158,15 @@ public static class MermaidParser
             g.GetOrAdd(id);
             return id;
         }
-        return null; // unparseable → skip, never throw
+        // unparseable → skip, never throw, but say so: the node and its edges vanish
+        WarningContext.Report($"Diagram node '{tok}' could not be parsed and was left out.",
+            "diagram_node_ignored",
+            "Use a supported form such as id, id[text], id(text), id{text} or id([text]).");
+        return null;
     }
+
+    /// <summary>mermaid's in-label line break: &lt;br&gt; / &lt;br/&gt; → newline.</summary>
+    private static string CleanLabel(string label) => HtmlBreak.Replace(label, "\n").Trim();
 
     /// <summary>Expand an `A &amp; B` group into node ids (bracket-aware, so `&amp;` inside a label is safe).</summary>
     private static List<string> Group(string token, DiagramGraph g)
