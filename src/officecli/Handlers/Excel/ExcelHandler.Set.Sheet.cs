@@ -544,7 +544,10 @@ public partial class ExcelHandler
                         if (tabTint is { } tt
                             && Math.Abs(tt) >= OfficeCli.Core.ParseHelpers.ExcelTintEpsilon)
                             tabColor.Tint = tt;
-                        sheetPr.AppendChild(tabColor);
+                        // CT_SheetPr is a sequence: tabColor, outlinePr, pageSetUpPr.
+                        // Appending after an existing pageSetUpPr (written by
+                        // fitToPage) makes Excel refuse the file.
+                        sheetPr.InsertAt(tabColor, 0);
                     }
                     break;
                 }
