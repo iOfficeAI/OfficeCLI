@@ -12,6 +12,21 @@ namespace OfficeCli.Handlers;
 
 public partial class PowerPointHandler
 {
+    // ST_TextShapeType
+    private static readonly string[] s_textWarpPresets =
+    {
+        "textNoShape", "textPlain", "textStop", "textTriangle", "textTriangleInverted",
+        "textChevron", "textChevronInverted", "textRingInside", "textRingOutside",
+        "textArchUp", "textArchDown", "textCircle", "textButton",
+        "textArchUpPour", "textArchDownPour", "textCirclePour", "textButtonPour",
+        "textCurveUp", "textCurveDown", "textCanUp", "textCanDown",
+        "textWave1", "textWave2", "textDoubleWave1", "textWave4",
+        "textInflate", "textDeflate", "textInflateBottom", "textDeflateBottom",
+        "textInflateTop", "textDeflateTop", "textDeflateInflate", "textDeflateInflateDeflate",
+        "textFadeRight", "textFadeLeft", "textFadeUp", "textFadeDown",
+        "textSlantUp", "textSlantDown", "textCascadeUp", "textCascadeDown",
+    };
+
     // CONSISTENCY(merge-bool-form): real PowerPoint emits xsd:boolean attrs
     // hMerge / vMerge as "1" / "0". OpenXml SDK's BooleanValue(true)
     // serialises as "true" by default — diff-friendly for tests but a visible
@@ -1606,27 +1621,27 @@ public partial class PowerPointHandler
                 {
                     var bodyPr = shape.TextBody?.Elements<Drawing.BodyProperties>().FirstOrDefault();
                     if (bodyPr == null) { unsupported.Add(key); break; }
-                    bodyPr.RemoveAllChildren<Drawing.PresetTextWarp>();
+                    Drawing.PresetTextWarp? warp = null;
                     if (!string.IsNullOrWhiteSpace(value) && !value.Equals("none", StringComparison.OrdinalIgnoreCase))
                     {
                         // Resolve ambiguous shorthands before applying the "text" prefix
-                        var resolved = value.ToLowerInvariant() switch
+                        var resolved = value.Trim().ToLowerInvariant() switch
                         {
                             "wave" => "textWave1",
                             "arch" => "textArchUp",
                             "circle" => "textCircle",
                             "button" => "textButton",
-                            _ => value
+                            _ => value.Trim()
                         };
-                        var warpName = resolved.StartsWith("text", StringComparison.OrdinalIgnoreCase) ? resolved : $"text{char.ToUpper(resolved[0])}{resolved[1..]}";
-                        var warpEnum = new Drawing.TextShapeValues(warpName);
-                        var validator = new DocumentFormat.OpenXml.Validation.OpenXmlValidator();
-                        var testWarp = new Drawing.PresetTextWarp(new Drawing.AdjustValueList()) { Preset = warpEnum };
-                        var errors = validator.Validate(testWarp);
-                        if (errors.Any())
-                            throw new ArgumentException($"Invalid textwarp preset: '{value}'. Use full preset names like 'textArchUp', 'textWave1', 'textInflate', etc.");
-                        bodyPr.AppendChild(testWarp);
+                        var warpName = resolved.StartsWith("text", StringComparison.OrdinalIgnoreCase) ? resolved : "text" + resolved;
+                        var preset = s_textWarpPresets.FirstOrDefault(p => p.Equals(warpName, StringComparison.OrdinalIgnoreCase))
+                            ?? throw new ArgumentException(
+                                $"Invalid textWarp value: '{value}'. Valid values: none, {string.Join(", ", s_textWarpPresets)}.");
+                        warp = new Drawing.PresetTextWarp(new Drawing.AdjustValueList()) { Preset = new Drawing.TextShapeValues(preset) };
                     }
+                    bodyPr.RemoveAllChildren<Drawing.PresetTextWarp>();
+                    // CT_TextBodyProperties: prstTxWarp comes before the autofit choice.
+                    if (warp != null) bodyPr.InsertAt(warp, 0);
                     break;
                 }
 

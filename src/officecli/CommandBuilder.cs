@@ -1168,6 +1168,7 @@ static partial class CommandBuilder
                     // still rides on the existing partial-success rule.
                     if (applied.Count == 0)
                         throw new CliException(string.Join("\n", parts)) { Code = "unsupported_property" };
+                    if (json) AddUnsupportedPropertyWarnings(handler, unsupported);
                 }
                 return string.Join("\n", parts);
             }
@@ -1205,6 +1206,7 @@ static partial class CommandBuilder
                         addUnsupported.AddRange(addWh.LastAddUnsupportedProps);
                     if (addUnsupported.Count > 0)
                     {
+                        if (json) AddUnsupportedPropertyWarnings(handler, addUnsupported);
                         // Word → curated hints (keyed off the result path so a
                         // /styles add gets style vocabulary); other handlers →
                         // the generic scoped formatter.
@@ -1810,6 +1812,31 @@ static partial class CommandBuilder
         // Trim everything past the last bracketed-segment we recognize for
         // paragraph/run paths. Keep the path as-is for everything else.
         return path;
+    }
+
+    /// <summary>
+    /// Batch --json: the per-step `warnings` carry the same structured
+    /// unsupported_property entries standalone add/set put in their envelope,
+    /// so a caller need not parse the step's output text.
+    /// </summary>
+    private static void AddUnsupportedPropertyWarnings(OfficeCli.Core.IDocumentHandler handler, IEnumerable<string> unsupported)
+    {
+        string? scope = handler switch
+        {
+            OfficeCli.Handlers.ExcelHandler => "excel",
+            OfficeCli.Handlers.WordHandler => "word",
+            OfficeCli.Handlers.PowerPointHandler => "pptx",
+            _ => null,
+        };
+        foreach (var u in unsupported)
+        {
+            var suggestion = SuggestPropertyScoped(u, scope);
+            OfficeCli.Core.WarningContext.Add(
+                suggestion != null
+                    ? $"Unsupported property: {u} (did you mean: {suggestion}?)"
+                    : $"Unsupported property: {u}",
+                "unsupported_property", suggestion);
+        }
     }
 
     internal static string FormatUnsupported(IEnumerable<string> unsupported, string? scope = null)
