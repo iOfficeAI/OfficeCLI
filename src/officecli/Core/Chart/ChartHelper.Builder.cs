@@ -389,7 +389,8 @@ internal static partial class ChartHelper
 
         if (needsAxes)
         {
-            if (kind == "scatter")
+            // CT_ScatterChart and CT_BubbleChart both plot against two value axes.
+            if (kind is "scatter" or "bubble")
             {
                 plotArea.AppendChild(BuildValueAxis(catAxisId, valAxisId, C.AxisPositionValues.Bottom));
                 plotArea.AppendChild(BuildValueAxis(valAxisId, catAxisId, C.AxisPositionValues.Left));
@@ -1216,7 +1217,7 @@ internal static partial class ChartHelper
 
         double[]? xValues = null;
         if (categories != null)
-            xValues = categories.Select(c => double.TryParse(c, out var v) ? v : 0).ToArray();
+            xValues = ParseXValues(categories);
 
         var hideLines = styleVal == C.ScatterStyleValues.Marker;
         for (int i = 0; i < seriesData.Count; i++)
@@ -1249,6 +1250,22 @@ internal static partial class ChartHelper
         return scatterChart;
     }
 
+    /// <summary>
+    /// X values for a scatter/bubble chart. Office plots text X labels at
+    /// 1, 2, 3, …; coercing them to 0 stacked every point on the Y axis.
+    /// </summary>
+    private static double[] ParseXValues(string[] categories)
+    {
+        var text = categories.FirstOrDefault(c => !string.IsNullOrWhiteSpace(c) && !double.TryParse(c, out _));
+        if (text == null)
+            return categories.Select(c => double.TryParse(c, out var v) ? v : 0).ToArray();
+        WarningContext.Report(
+            $"X value '{text}' is not a number; the points are placed at 1, 2, 3, … instead.",
+            "non_numeric_x_values",
+            "Scatter and bubble charts need numeric categories. Use a line or column chart for text categories.");
+        return Enumerable.Range(1, categories.Length).Select(i => (double)i).ToArray();
+    }
+
     // ==================== Bubble Chart ====================
 
     internal static C.BubbleChart BuildBubbleChart(
@@ -1266,7 +1283,7 @@ internal static partial class ChartHelper
 
         double[]? xValues = null;
         if (categories != null)
-            xValues = categories.Select(c => double.TryParse(c, out var v) ? v : 0).ToArray();
+            xValues = ParseXValues(categories);
 
         // Bubble-specific data shape: data="X:..;Y:..;Size:.." describes ONE
         // bubble series with X/Y/Size triples — not three parallel categorical
@@ -1412,7 +1429,7 @@ internal static partial class ChartHelper
         // up front with an actionable message rather than emitting broken XML.
         if (seriesData.Count is < 3 or > 4)
             throw new ArgumentException(
-                $"stock chart requires 3 or 4 data series (high, low, close [, open]); got {seriesData.Count}.");
+                $"stock chart requires 3 or 4 data series, in this order: high, low, close or open, high, low, close; got {seriesData.Count}.");
 
         var stockChart = new C.StockChart();
 

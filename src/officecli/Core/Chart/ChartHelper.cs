@@ -34,6 +34,14 @@ internal static partial class ChartHelper
                 "are 2D-only. Use 'scatter' / 'radar' (optionally with radarStyle=filled|marker|standard).");
         }
 
+        // Same for doughnut: CT_DoughnutChart is 2D-only.
+        if (is3D && ct is ("doughnut" or "donut"))
+        {
+            throw new ArgumentException(
+                $"Chart type '{chartType}' is not supported. " +
+                "OOXML has no 3D doughnut variant — CT_DoughnutChart is 2D-only. Use 'doughnut' or 'pie3d'.");
+        }
+
         var stacked = ct.Contains("stacked") && !ct.Contains("percent");
         var percentStacked = ct.Contains("percentstacked") || ct.Contains("pstacked");
         ct = ct.Replace("percentstacked", "").Replace("pstacked", "").Replace("stacked", "");

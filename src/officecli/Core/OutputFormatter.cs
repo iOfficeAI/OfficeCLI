@@ -96,6 +96,16 @@ internal static class WarningContext
     }
 
     public static bool IsActive => _warnings != null;
+
+    /// <summary>
+    /// CONSISTENCY(numfmt-warning): queue for the JSON envelope / batch step when
+    /// a scope is open, otherwise print the plain-mode stderr line.
+    /// </summary>
+    public static void Report(string message, string code, string? suggestion = null)
+    {
+        if (IsActive) Add(message, code, suggestion);
+        else Console.Error.WriteLine($"Warning: {message}");
+    }
 }
 
 [JsonSourceGenerationOptions(
