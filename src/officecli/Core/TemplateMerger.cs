@@ -27,6 +27,9 @@ internal static class TemplateMerger
     // followed by }} is not absorbed into the key.
     private static readonly Regex PlaceholderPattern = new(@"\{\{\s*(\w[\w.\-\[\] ]*?)\s*\}\}", RegexOptions.Compiled);
 
+    // {{key}} with a paragraph break somewhere between the braces.
+    private static readonly Regex SplitPlaceholderPattern = new(@"\{\{([\w.\-\[\] ]*\n[\w.\-\[\] \n]*)\}\}", RegexOptions.Compiled);
+
     /// <summary>
     /// Result of a merge operation.
     /// </summary>
@@ -72,7 +75,7 @@ internal static class TemplateMerger
         // replacement.
         foreach (var kvp in jsonObj)
         {
-            data[kvp.Key] = kvp.Value?.ToString() ?? "";
+            data[kvp.Key] = ToText(kvp.Value);
         }
         // Pass 2: flatten nested objects into dot paths ("a"→{"b":"v"} →
         // "a.b":"v") and arrays into bracket paths ("items"→[v0,v1] →
@@ -87,6 +90,20 @@ internal static class TemplateMerger
                 FlattenArray(arr, kvp.Key, data);
         }
         return data;
+    }
+
+    /// <summary>
+    /// Text a JSON value substitutes as: scalars verbatim, objects and arrays as
+    /// compact JSON (JsonNode.ToString() would indent it over several lines).
+    /// </summary>
+    private static string ToText(JsonNode? node)
+    {
+        if (node is not (JsonObject or JsonArray)) return node?.ToString() ?? "";
+        using var ms = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(ms, new JsonWriterOptions
+               { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+            node.WriteTo(writer);
+        return System.Text.Encoding.UTF8.GetString(ms.ToArray());
     }
 
     /// <summary>
@@ -105,7 +122,7 @@ internal static class TemplateMerger
             {
                 FlattenNested(childObj, path, data);
                 if (!data.ContainsKey(path))
-                    data[path] = item.ToString();
+                    data[path] = ToText(item);
             }
             else if (item is JsonArray childArr)
             {
@@ -113,7 +130,7 @@ internal static class TemplateMerger
             }
             else if (!data.ContainsKey(path))
             {
-                data[path] = item?.ToString() ?? "";
+                data[path] = ToText(item);
             }
         }
     }
@@ -137,7 +154,7 @@ internal static class TemplateMerger
                 // objects: stringified JSON when no deeper match exists).
                 FlattenNested(child, path, data);
                 if (!data.ContainsKey(path))
-                    data[path] = kvp.Value?.ToString() ?? "";
+                    data[path] = ToText(kvp.Value);
             }
             else if (kvp.Value is JsonArray nestedArr)
             {
@@ -145,7 +162,7 @@ internal static class TemplateMerger
             }
             else if (!data.ContainsKey(path))
             {
-                data[path] = kvp.Value?.ToString() ?? "";
+                data[path] = ToText(kvp.Value);
             }
         }
     }
@@ -199,15 +216,13 @@ internal static class TemplateMerger
         // back through the next iteration, so a value like "{{name}}" inside
         // data["greeting"] would itself be replaced — and only keys whose
         // placeholder still survived the cascade counted as "used".
-        ReplacePlaceholdersInDocx(filePath, data, usedKeys, count => totalReplacements += count);
+        var unresolved = new HashSet<string>();
+        ReplacePlaceholdersInDocx(filePath, data, usedKeys, unresolved, count => totalReplacements += count);
 
-        // Scan for unresolved placeholders
-        var unresolved = ScanUnresolvedDocx(filePath);
-
-        return new MergeResult(totalReplacements, unresolved, usedKeys.ToList());
+        return new MergeResult(totalReplacements, Sorted(unresolved), usedKeys.ToList());
     }
 
-    private static void ReplacePlaceholdersInDocx(string filePath, Dictionary<string, string> data, HashSet<string> usedKeys, Action<int> bumpReplacements)
+    private static void ReplacePlaceholdersInDocx(string filePath, Dictionary<string, string> data, HashSet<string> usedKeys, HashSet<string> unresolved, Action<int> bumpReplacements)
     {
         using var doc = DocumentFormat.OpenXml.Packaging.WordprocessingDocument.Open(filePath, true);
         var mainPart = doc.MainDocumentPart;
@@ -233,11 +248,12 @@ internal static class TemplateMerger
         {
             if (root == null) continue;
             bool changed = false;
+            ReportSplitPlaceholders(root, unresolved);
             foreach (var t in root.Descendants<DocumentFormat.OpenXml.Wordprocessing.Text>())
             {
                 var original = t.Text ?? "";
                 if (original.Length == 0 || !original.Contains("{{")) continue;
-                var replaced = SinglePassReplace(original, data, out var matched, usedKeys, bumpReplacements);
+                var replaced = SinglePassReplace(original, data, out var matched, usedKeys, unresolved, bumpReplacements);
                 if (matched && replaced != original)
                 {
                     t.Text = replaced;
@@ -256,10 +272,12 @@ internal static class TemplateMerger
     /// literal. Tracks which keys actually appeared in the template
     /// (<paramref name="usedKeys"/>) and the total number of substitutions
     /// (<paramref name="bumpReplacements"/>). Placeholders whose name is
-    /// not in <paramref name="data"/> are left intact so
-    /// <c>ScanUnresolved*</c> can report them.
+    /// not in <paramref name="data"/> are left intact and collected in
+    /// <paramref name="unresolved"/>. Collecting them here, from the template
+    /// text, rather than by scanning the output keeps a literal <c>{{x}}</c>
+    /// inside a substituted value from being reported as unresolved.
     /// </summary>
-    private static string SinglePassReplace(string input, Dictionary<string, string> data, out bool matched, HashSet<string>? usedKeys = null, Action<int>? bumpReplacements = null)
+    private static string SinglePassReplace(string input, Dictionary<string, string> data, out bool matched, HashSet<string> usedKeys, HashSet<string> unresolved, Action<int> bumpReplacements)
     {
         matched = false;
         if (string.IsNullOrEmpty(input) || !input.Contains("{{"))
@@ -271,63 +289,49 @@ internal static class TemplateMerger
             var key = m.Groups[1].Value;
             if (data.TryGetValue(key, out var replacement))
             {
-                usedKeys?.Add(key);
+                usedKeys.Add(key);
                 localCount++;
                 return replacement;
             }
+            unresolved.Add(key);
             return m.Value;
         });
-        if (localCount > 0) bumpReplacements?.Invoke(localCount);
+        if (localCount > 0) bumpReplacements(localCount);
         matched = localCount > 0;
         return result;
     }
 
-    private static List<string> ScanUnresolvedDocx(string filePath)
+    /// <summary>
+    /// Replacement works per w:t, so a placeholder Word split over several runs
+    /// stays in the output. Report those: a key that occurs more often in the
+    /// paragraph's joined text than in its individual w:t elements.
+    /// </summary>
+    private static void ReportSplitPlaceholders(OpenXmlElement root, HashSet<string> unresolved)
     {
-        var unresolved = new HashSet<string>();
-        using var doc = DocumentFormat.OpenXml.Packaging.WordprocessingDocument.Open(filePath, false);
-        var body = doc.MainDocumentPart?.Document?.Body;
-        if (body == null) return unresolved.ToList();
-
-        foreach (var para in body.Descendants<DocumentFormat.OpenXml.Wordprocessing.Paragraph>())
+        foreach (var para in root.Descendants<DocumentFormat.OpenXml.Wordprocessing.Paragraph>())
         {
-            var text = string.Concat(para.Descendants<DocumentFormat.OpenXml.Wordprocessing.Text>().Select(t => t.Text));
-            foreach (Match match in PlaceholderPattern.Matches(text))
-            {
-                unresolved.Add(match.Groups[1].Value);
-            }
+            // Own text only: a textbox's paragraphs are descendants of the host
+            // paragraph and get their own turn.
+            var texts = para.Descendants<DocumentFormat.OpenXml.Wordprocessing.Text>()
+                .Where(t => ReferenceEquals(t.Ancestors<DocumentFormat.OpenXml.Wordprocessing.Paragraph>().First(), para))
+                .Select(t => t.Text ?? "")
+                .ToList();
+            if (texts.Count < 2) continue;
+            var joined = string.Concat(texts);
+            if (!joined.Contains("{{")) continue;
+            var whole = texts.SelectMany(t => PlaceholderPattern.Matches(t)).Select(m => m.Groups[1].Value).ToList();
+            foreach (var g in PlaceholderPattern.Matches(joined).GroupBy(m => m.Groups[1].Value))
+                if (g.Count() > whole.Count(k => k == g.Key))
+                    unresolved.Add(g.Key);
         }
-
-        // Also scan headers and footers
-        var mainPart = doc.MainDocumentPart;
-        if (mainPart != null)
-        {
-            foreach (var headerPart in mainPart.HeaderParts)
-            {
-                foreach (var para in headerPart.Header?.Descendants<DocumentFormat.OpenXml.Wordprocessing.Paragraph>() ?? Enumerable.Empty<DocumentFormat.OpenXml.Wordprocessing.Paragraph>())
-                {
-                    var text = string.Concat(para.Descendants<DocumentFormat.OpenXml.Wordprocessing.Text>().Select(t => t.Text));
-                    foreach (Match match in PlaceholderPattern.Matches(text))
-                        unresolved.Add(match.Groups[1].Value);
-                }
-            }
-            foreach (var footerPart in mainPart.FooterParts)
-            {
-                foreach (var para in footerPart.Footer?.Descendants<DocumentFormat.OpenXml.Wordprocessing.Paragraph>() ?? Enumerable.Empty<DocumentFormat.OpenXml.Wordprocessing.Paragraph>())
-                {
-                    var text = string.Concat(para.Descendants<DocumentFormat.OpenXml.Wordprocessing.Text>().Select(t => t.Text));
-                    foreach (Match match in PlaceholderPattern.Matches(text))
-                        unresolved.Add(match.Groups[1].Value);
-                }
-            }
-        }
-
-        return unresolved.OrderBy(x => x).ToList();
     }
+
+    private static List<string> Sorted(HashSet<string> keys) => keys.OrderBy(x => x).ToList();
 
     private static MergeResult MergeXlsx(string filePath, Dictionary<string, string> data)
     {
         var usedKeys = new HashSet<string>();
+        var unresolved = new HashSet<string>();
         int totalReplacements = 0;
 
         using var doc = SpreadsheetDocument.Open(filePath, true);
@@ -351,7 +355,7 @@ internal static class TemplateMerger
                     var cellText = GetCellText(cell, sst);
                     if (string.IsNullOrEmpty(cellText) || !cellText.Contains("{{")) continue;
 
-                    var newText = SinglePassReplace(cellText, data, out _, usedKeys, count => totalReplacements += count);
+                    var newText = SinglePassReplace(cellText, data, out _, usedKeys, unresolved, count => totalReplacements += count);
 
                     if (newText != cellText)
                     {
@@ -362,10 +366,7 @@ internal static class TemplateMerger
             worksheetPart.Worksheet?.Save();
         }
 
-        // Scan for unresolved
-        var unresolved = ScanUnresolvedXlsx(doc);
-
-        return new MergeResult(totalReplacements, unresolved, usedKeys.ToList());
+        return new MergeResult(totalReplacements, Sorted(unresolved), usedKeys.ToList());
     }
 
     private static string GetCellText(Cell cell, SharedStringTable? sst)
@@ -398,37 +399,10 @@ internal static class TemplateMerger
         cell.InlineString = new InlineString(new DocumentFormat.OpenXml.Spreadsheet.Text(text));
     }
 
-    private static List<string> ScanUnresolvedXlsx(SpreadsheetDocument doc)
-    {
-        var unresolved = new HashSet<string>();
-        var workbookPart = doc.WorkbookPart;
-        if (workbookPart == null) return unresolved.ToList();
-
-        var sstPart = workbookPart.GetPartsOfType<SharedStringTablePart>().FirstOrDefault();
-        var sst = sstPart?.SharedStringTable;
-
-        foreach (var worksheetPart in workbookPart.WorksheetParts)
-        {
-            var sheetData = worksheetPart.Worksheet?.GetFirstChild<SheetData>();
-            if (sheetData == null) continue;
-
-            foreach (var row in sheetData.Elements<Row>())
-            {
-                foreach (var cell in row.Elements<Cell>())
-                {
-                    var text = GetCellText(cell, sst);
-                    foreach (Match match in PlaceholderPattern.Matches(text))
-                        unresolved.Add(match.Groups[1].Value);
-                }
-            }
-        }
-
-        return unresolved.OrderBy(x => x).ToList();
-    }
-
     private static MergeResult MergePptx(string filePath, Dictionary<string, string> data)
     {
         var usedKeys = new HashSet<string>();
+        var unresolved = new HashSet<string>();
         int totalReplacements = 0;
 
         using var doc = PresentationDocument.Open(filePath, true);
@@ -444,7 +418,7 @@ internal static class TemplateMerger
             // groups. Mirrors the docx walk over body.Descendants<Paragraph>.
             var shapeTree = slidePart.Slide?.CommonSlideData?.ShapeTree;
             if (shapeTree != null)
-                totalReplacements += ReplaceInTree(shapeTree, data, usedKeys);
+                totalReplacements += ReplaceInTree(shapeTree, data, usedKeys, unresolved);
 
             // Process notes
             var notesPart = slidePart.NotesSlidePart;
@@ -452,24 +426,29 @@ internal static class TemplateMerger
             {
                 var notesShapeTree = notesPart.NotesSlide?.CommonSlideData?.ShapeTree;
                 if (notesShapeTree != null)
-                    totalReplacements += ReplaceInTree(notesShapeTree, data, usedKeys);
+                    totalReplacements += ReplaceInTree(notesShapeTree, data, usedKeys, unresolved);
                 notesPart.NotesSlide?.Save();
             }
 
             slidePart.Slide?.Save();
         }
 
-        // Scan for unresolved
-        var unresolved = ScanUnresolvedPptx(doc);
-
-        return new MergeResult(totalReplacements, unresolved, usedKeys.ToList());
+        return new MergeResult(totalReplacements, Sorted(unresolved), usedKeys.ToList());
     }
 
-    private static int ReplaceInTree(OpenXmlElement tree, Dictionary<string, string> data, HashSet<string> usedKeys)
+    private static int ReplaceInTree(OpenXmlElement tree, Dictionary<string, string> data, HashSet<string> usedKeys, HashSet<string> unresolved)
     {
         int replacements = 0;
+        // A placeholder broken over two paragraphs can't be replaced (its runs
+        // belong to different paragraphs), so report it instead of staying silent.
+        foreach (var body in tree.Descendants<Drawing.Paragraph>().GroupBy(p => p.Parent))
+        {
+            var text = string.Join("\n", body.Select(p => string.Concat(p.Elements<Drawing.Run>().Select(r => r.Text?.Text ?? ""))));
+            foreach (Match m in SplitPlaceholderPattern.Matches(text))
+                unresolved.Add(Regex.Replace(m.Groups[1].Value, @"\s*\n\s*", "").Trim());
+        }
         foreach (var para in tree.Descendants<Drawing.Paragraph>().ToList())
-            replacements += ReplaceInParagraph(para, data, usedKeys);
+            replacements += ReplaceInParagraph(para, data, usedKeys, unresolved);
         return replacements;
     }
 
@@ -477,7 +456,7 @@ internal static class TemplateMerger
     /// Replace placeholders in a Drawing.Paragraph. Handles text split across multiple runs
     /// by concatenating run text, finding placeholders, and rebuilding runs.
     /// </summary>
-    private static int ReplaceInParagraph(Drawing.Paragraph para, Dictionary<string, string> data, HashSet<string> usedKeys)
+    private static int ReplaceInParagraph(Drawing.Paragraph para, Dictionary<string, string> data, HashSet<string> usedKeys, HashSet<string> unresolved)
     {
         var runs = para.Elements<Drawing.Run>().ToList();
         if (runs.Count == 0) return 0;
@@ -487,7 +466,7 @@ internal static class TemplateMerger
         if (!fullText.Contains("{{")) return 0;
 
         int replacements = 0;
-        var newText = SinglePassReplace(fullText, data, out _, usedKeys, count => replacements += count);
+        var newText = SinglePassReplace(fullText, data, out _, usedKeys, unresolved, count => replacements += count);
 
         if (replacements == 0) return 0;
 
@@ -505,40 +484,5 @@ internal static class TemplateMerger
         }
 
         return replacements;
-    }
-
-    private static List<string> ScanUnresolvedPptx(PresentationDocument doc)
-    {
-        var unresolved = new HashSet<string>();
-        var presentationPart = doc.PresentationPart;
-        if (presentationPart == null) return unresolved.ToList();
-
-        foreach (var slidePart in presentationPart.SlideParts)
-        {
-            var shapeTree = slidePart.Slide?.CommonSlideData?.ShapeTree;
-            if (shapeTree != null)
-                ScanTree(shapeTree, unresolved);
-
-            var notesPart = slidePart.NotesSlidePart;
-            if (notesPart != null)
-            {
-                var notesShapeTree = notesPart.NotesSlide?.CommonSlideData?.ShapeTree;
-                if (notesShapeTree != null)
-                    ScanTree(notesShapeTree, unresolved);
-            }
-        }
-
-        return unresolved.OrderBy(x => x).ToList();
-    }
-
-    /// <summary>Same walk as ReplaceInTree, so replacement and the unresolved report never disagree.</summary>
-    private static void ScanTree(OpenXmlElement tree, HashSet<string> unresolved)
-    {
-        foreach (var para in tree.Descendants<Drawing.Paragraph>())
-        {
-            var text = string.Concat(para.Elements<Drawing.Run>().Select(r => r.Text?.Text ?? ""));
-            foreach (Match match in PlaceholderPattern.Matches(text))
-                unresolved.Add(match.Groups[1].Value);
-        }
     }
 }
