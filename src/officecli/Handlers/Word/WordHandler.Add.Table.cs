@@ -1260,10 +1260,11 @@ public partial class WordHandler
             }
             else
             {
-                // Strip a trailing "dxa" suffix (the form Get emits) so the bare
-                // twips path works for dump→batch round-trips.
+                // "<n>dxa" is the form Get emits: keep it verbatim so dump→batch
+                // round-trips whatever the source had. Everything else goes
+                // through the same unit parsing as Set.
                 var dxaVal = cellWidth.EndsWith("dxa", StringComparison.OrdinalIgnoreCase)
-                    ? cellWidth[..^3] : cellWidth;
+                    ? cellWidth[..^3] : ParseCellWidthTwips(cellWidth).ToString();
                 tcw = new TableCellWidth { Width = dxaVal, Type = TableWidthUnitValues.Dxa };
             }
             newCell.PrependChild(new TableCellProperties(tcw));
