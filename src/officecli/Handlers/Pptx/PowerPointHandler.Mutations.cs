@@ -1196,6 +1196,8 @@ public partial class PowerPointHandler
     private string CopyFromCore(string sourcePath, string targetParentPath, InsertPosition? position)
     {
         var index = position?.Index;
+        if ((position?.After ?? position?.Before)?.StartsWith("find:", StringComparison.OrdinalIgnoreCase) == true)
+            throw new ArgumentException("find: anchors are not supported when copying; anchor on an element path instead.");
         sourcePath = ResolveIdPath(sourcePath);
         targetParentPath = ResolveIdPath(targetParentPath);
         sourcePath = ResolveLastPredicates(sourcePath);
@@ -1238,7 +1240,10 @@ public partial class PowerPointHandler
         var slideCloneMatch = Regex.Match(sourcePath, @"^/slide\[(\d+)\]$");
         if (slideCloneMatch.Success && (targetParentPath is null or "/" or "" or "/presentation"))
         {
-            return CloneSlide(slideCloneMatch, slideParts, index);
+            if ((position?.After ?? position?.Before) is { } slideAnchor
+                && !Regex.IsMatch(ResolveIdPath(slideAnchor.StartsWith('/') ? slideAnchor : "/" + slideAnchor), @"^/slide\[\d+\]$"))
+                throw new ArgumentException($"A slide copy must be anchored on a slide: /slide[N]. Got: {slideAnchor}");
+            return CloneSlide(slideCloneMatch, slideParts, ResolveAnchorPosition("/", position));
         }
 
         var (srcSlidePart, srcElement) = ResolveSlideElement(sourcePath, slideParts);
@@ -1273,6 +1278,17 @@ public partial class PowerPointHandler
         var tgtShapeTree = GetSlide(tgtSlidePart).CommonSlideData?.ShapeTree
             ?? throw new InvalidOperationException("Slide has no shape tree");
 
+        // --after/--before anchor, resolved before the clone touches the package
+        // so a bad anchor leaves nothing behind. Same semantics as Move.
+        OpenXmlElement? anchorEl = null;
+        if ((position?.After ?? position?.Before) is { } anchorRaw)
+        {
+            var anchorPath = ResolveIdPath(anchorRaw.StartsWith('/') ? anchorRaw : $"{targetParentPath}/{anchorRaw}");
+            (_, anchorEl) = ResolveSlideElement(anchorPath, slideParts);
+            if (!ReferenceEquals(anchorEl.Parent, tgtShapeTree))
+                throw new ArgumentException($"Anchor {anchorRaw} is not on the target slide {targetParentPath}.");
+        }
+
         // Copy relationships on every clone, same slide included: a part the
         // clone must own (chart, embedded workbook, diagram) is deep-copied
         // there, while shareable parts (images, media) keep their rId. Skipping
@@ -1280,7 +1296,12 @@ public partial class PowerPointHandler
         // chart part, which PowerPoint refuses to open.
         CopyRelationships(clone, srcSlidePart, tgtSlidePart);
 
-        InsertAtPosition(tgtShapeTree, clone, index);
+        if (anchorEl != null && position!.After != null)
+            anchorEl.InsertAfterSelf(clone);
+        else if (anchorEl != null)
+            anchorEl.InsertBeforeSelf(clone);
+        else
+            InsertAtPosition(tgtShapeTree, clone, index);
         GetSlide(tgtSlidePart).Save();
 
         return ComputeElementPath(targetParentPath, clone, tgtShapeTree);
