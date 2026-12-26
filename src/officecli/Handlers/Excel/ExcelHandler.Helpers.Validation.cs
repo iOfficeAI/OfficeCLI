@@ -276,6 +276,118 @@ public partial class ExcelHandler
                 "A longer expression makes Excel refuse to open the file.");
     }
 
+    /// <summary>
+    /// Reject a formula whose operators or parentheses cannot parse ("=&gt;50",
+    /// "=A1+", "=SUM(A1"). Excel refuses to open the whole workbook over one
+    /// such formula, while schema validation stays green.
+    /// Deliberately narrow: anything not certain to be a syntax error passes
+    /// (names, functions, intersection spaces, spill refs, array constants).
+    /// </summary>
+    internal static void ValidateFormulaSyntax(string? formula, string context = "formula")
+    {
+        if (string.IsNullOrWhiteSpace(formula)) return;
+        var f = formula.TrimStart().TrimStart('=');
+
+        ArgumentException Fail(string why) => new(
+            $"Invalid {context} '{formula}': {why}. Excel refuses to open a file containing it.");
+
+        // True once an operand (or a closed group) sits to the left, so a
+        // binary operator / postfix % may follow.
+        bool haveOperand = false;
+        string? pendingOp = null; // operator still waiting for its right side
+        int depth = 0;
+        int i = 0;
+
+        // Skip a quoted token whose quote is escaped by doubling.
+        int SkipQuoted(int start, char quote, string what)
+        {
+            for (int j = start + 1; j < f.Length; j++)
+            {
+                if (f[j] != quote) continue;
+                if (j + 1 < f.Length && f[j + 1] == quote) { j++; continue; }
+                return j + 1;
+            }
+            throw Fail($"unterminated {what}");
+        }
+
+        void Operand() { haveOperand = true; pendingOp = null; }
+
+        while (i < f.Length)
+        {
+            char c = f[i];
+            if (char.IsWhiteSpace(c)) { i++; continue; }
+            switch (c)
+            {
+                case '"': i = SkipQuoted(i, '"', "string"); Operand(); continue;
+                case '\'': i = SkipQuoted(i, '\'', "quoted sheet name"); Operand(); continue;
+                case '[':
+                {
+                    // Structured ref / external book index; ' escapes the next char.
+                    int d = 0, j = i;
+                    for (; j < f.Length; j++)
+                    {
+                        if (f[j] == '\'') { j++; continue; }
+                        if (f[j] == '[') d++;
+                        else if (f[j] == ']' && --d == 0) break;
+                    }
+                    if (j >= f.Length) throw Fail("unbalanced '['");
+                    i = j + 1; Operand(); continue;
+                }
+                case '{':
+                {
+                    int d = 0, j = i;
+                    while (j < f.Length)
+                    {
+                        if (f[j] == '"') { j = SkipQuoted(j, '"', "string"); continue; }
+                        if (f[j] == '{') d++;
+                        else if (f[j] == '}' && --d == 0) break;
+                        j++;
+                    }
+                    if (j >= f.Length) throw Fail("unbalanced '{'");
+                    i = j + 1; Operand(); continue;
+                }
+                case '#':
+                {
+                    // Spill postfix (A1#) or an error constant (#DIV/0!, #N/A).
+                    var err = System.Text.RegularExpressions.Regex.Match(
+                        f[i..], @"^#(?:DIV/0!|N/A|[A-Za-z_]+[!?]?)?",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    i += err.Length; Operand(); continue;
+                }
+                case '(': depth++; i++; haveOperand = false; pendingOp = null; continue;
+                case ')':
+                    if (pendingOp != null) throw Fail($"nothing follows the operator '{pendingOp}'");
+                    if (--depth < 0) throw Fail("unbalanced ')'");
+                    i++; haveOperand = true; continue;
+                case ',':
+                case ';':
+                    if (pendingOp != null) throw Fail($"nothing follows the operator '{pendingOp}'");
+                    i++; haveOperand = false; continue;
+                case '%':
+                    if (!haveOperand) throw Fail("'%' has no value before it");
+                    i++; continue;
+                case '+':
+                case '-':
+                    pendingOp = c.ToString(); haveOperand = false; i++; continue;
+                case '*': case '/': case '^': case '&': case '=': case '<': case '>':
+                {
+                    var op = c.ToString();
+                    if (i + 1 < f.Length && ((c == '<' && f[i + 1] is ('=' or '>')) || (c == '>' && f[i + 1] == '=')))
+                        op += f[i + 1];
+                    if (!haveOperand) throw Fail($"the operator '{op}' has nothing before it");
+                    pendingOp = op; haveOperand = false; i += op.Length; continue;
+                }
+            }
+            // Number (its exponent sign is not an operator) or name/reference.
+            var num = System.Text.RegularExpressions.Regex.Match(
+                f[i..], @"^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?");
+            i += num.Success ? num.Length : 1;
+            Operand();
+        }
+        if (pendingOp != null) throw Fail($"nothing follows the operator '{pendingOp}'");
+        if (depth > 0) throw Fail("unbalanced '('");
+    }
+
     internal static void ValidateFormulaCellRefs(string formula)
     {
         if (string.IsNullOrEmpty(formula)) return;
@@ -288,6 +400,8 @@ public partial class ExcelHandler
         ValidateFormulaLength(formula);
         // R1C1-style references make real Excel refuse the file.
         ValidateNoR1C1Reference(formula);
+        // So does an expression that cannot parse.
+        ValidateFormulaSyntax(formula);
         // Excel caps a function call at 255 arguments; a 256-arg call passes
         // schema validation but makes real Excel refuse the file (0x800A03EC).
         ValidateFormulaArgCount(formula);

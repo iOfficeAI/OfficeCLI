@@ -449,6 +449,7 @@ public partial class ExcelHandler
         // real Excel refuse the file (0x800A03EC) while schema validation
         // stays green. Same guard cell formulas already get.
         ValidateNoR1C1Reference(fcfFormula);
+        ValidateFormulaSyntax(fcfFormula, "conditional-format formula");
         ValidateFormulaLength(fcfFormula, "conditional-format formula");
 
         // Build DifferentialFormat (dxf) for the formatting.
@@ -561,6 +562,8 @@ public partial class ExcelHandler
         // refs so the file doesn't silently become one Excel refuses to open.
         ValidateNoR1C1Reference(primary);
         if (secondary != null) ValidateNoR1C1Reference(secondary);
+        ValidateFormulaSyntax(primary, "conditional-format value");
+        ValidateFormulaSyntax(secondary, "conditional-format value2");
 
         // Build DifferentialFormat (dxf)
         var cisDxf = new DifferentialFormat();

@@ -590,7 +590,10 @@ public partial class ExcelHandler
             // while schema validation stays green. (For type=list the text is
             // a literal option list, not a formula, so it's left alone.)
             if (dv.Type?.Value != DataValidationValues.List)
+            {
                 ValidateNoR1C1Reference(dvFormula1);
+                ValidateFormulaSyntax(dvFormula1, "validation formula1");
+            }
             dv.Formula1 = new Formula1(NormalizeValidationFormula(dvFormula1, dv.Type?.Value));
         }
         else if (dv.Type?.Value == DataValidationValues.List)
@@ -606,7 +609,10 @@ public partial class ExcelHandler
                 throw new ArgumentException(
                     $"validation formula2 is {dvFormula2.Length} chars; Excel's limit is 255.");
             if (dv.Type?.Value != DataValidationValues.List)
+            {
                 ValidateNoR1C1Reference(dvFormula2);
+                ValidateFormulaSyntax(dvFormula2, "validation formula2");
+            }
             dv.Formula2 = new Formula2(NormalizeValidationFormula(dvFormula2, dv.Type?.Value));
         }
         else if (dv.Operator?.Value == DataValidationOperatorValues.Between

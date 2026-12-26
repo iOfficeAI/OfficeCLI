@@ -233,12 +233,18 @@ public partial class ExcelHandler
                     // Previous code only checked !value.StartsWith("\""), which incorrectly
                     // wrapped range refs that pass through unchanged in Add.
                     if (dv.Type?.Value != DataValidationValues.List)
+                    {
                         ValidateNoR1C1Reference(value);
+                        ValidateFormulaSyntax(value, "validation formula1");
+                    }
                     dv.Formula1 = new Formula1(NormalizeValidationFormula(value, dv.Type?.Value));
                     break;
                 case "formula2":
                     if (dv.Type?.Value != DataValidationValues.List)
+                    {
                         ValidateNoR1C1Reference(value);
+                        ValidateFormulaSyntax(value, "validation formula2");
+                    }
                     dv.Formula2 = new Formula2(NormalizeValidationFormula(value, dv.Type?.Value));
                     break;
                 case "operator":
@@ -975,6 +981,7 @@ public partial class ExcelHandler
                     // formula1: the comparison threshold for a cellIs rule.
                     // A1-only element — reject R1C1 (mirrors Add.Cf.cs).
                     ValidateNoR1C1Reference(value);
+                    ValidateFormulaSyntax(value, "conditional-format value");
                     var f1 = rule?.GetFirstChild<Formula>();
                     if (f1 != null) f1.Text = value;
                     else if (rule != null) rule.InsertAt(new Formula(value), 0);
@@ -986,6 +993,7 @@ public partial class ExcelHandler
                 {
                     // formula2: upper bound for between/notBetween. A1-only.
                     ValidateNoR1C1Reference(value);
+                    ValidateFormulaSyntax(value, "conditional-format value");
                     var formulas = rule?.Elements<Formula>().ToList();
                     if (formulas != null && formulas.Count >= 2) formulas[1].Text = value;
                     else if (formulas != null && formulas.Count == 1) rule!.InsertAfter(new Formula(value), formulas[0]);
