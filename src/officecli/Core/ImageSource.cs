@@ -288,6 +288,11 @@ internal static class ImageSource
             if (header[0] == 0xFF && header[1] == 0xD8)
                 return TryGetJpegDimensions(stream);
 
+            // TIFF: "II*\0" (little-endian) or "MM\0*" (big-endian).
+            if ((header[0] == 0x49 && header[1] == 0x49 && header[2] == 0x2A && header[3] == 0)
+                || (header[0] == 0x4D && header[1] == 0x4D && header[2] == 0 && header[3] == 0x2A))
+                return TryGetTiffDimensions(stream, littleEndian: header[0] == 0x49);
+
             // SVG: XML text — sniff for <?xml or <svg in the header and
             // delegate to the SVG parser. Handled after the binary
             // signatures above so SVG files with stray leading whitespace
@@ -322,6 +327,35 @@ internal static class ImageSource
 
     private static int ReadBE32(byte[] buf, int offset) =>
         (buf[offset] << 24) | (buf[offset + 1] << 16) | (buf[offset + 2] << 8) | buf[offset + 3];
+
+    /// <summary>ImageWidth (256) / ImageLength (257) from the first TIFF directory.</summary>
+    private static (int Width, int Height)? TryGetTiffDimensions(Stream stream, bool littleEndian)
+    {
+        var buf = new byte[12];
+        bool ReadAt(long pos, int count)
+        {
+            if (pos < 0 || pos + count > stream.Length) return false;
+            stream.Position = pos;
+            return stream.ReadAtLeast(buf.AsSpan(0, count), count, throwOnEndOfStream: false) == count;
+        }
+        uint U32(int o) => (uint)(littleEndian ? ReadLE32(buf, o) : ReadBE32(buf, o));
+        int U16(int o) => littleEndian ? buf[o] | (buf[o + 1] << 8) : (buf[o] << 8) | buf[o + 1];
+
+        if (!ReadAt(4, 4)) return null;
+        long ifd = U32(0);
+        if (!ReadAt(ifd, 2)) return null;
+        int entries = U16(0);
+        long w = 0, h = 0;
+        for (int i = 0; i < entries && (w == 0 || h == 0); i++)
+        {
+            if (!ReadAt(ifd + 2 + i * 12L, 12)) return null;
+            int tag = U16(0);
+            if (tag != 256 && tag != 257) continue;
+            long v = U16(2) == 3 ? U16(8) : U32(8); // SHORT or LONG
+            if (tag == 256) w = v; else h = v;
+        }
+        return w is > 0 and <= int.MaxValue && h is > 0 and <= int.MaxValue ? ((int)w, (int)h) : null;
+    }
 
     private static int ReadLE32(byte[] buf, int offset) =>
         buf[offset] | (buf[offset + 1] << 8) | (buf[offset + 2] << 16) | (buf[offset + 3] << 24);

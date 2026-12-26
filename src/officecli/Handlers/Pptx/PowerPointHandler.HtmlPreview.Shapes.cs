@@ -1658,7 +1658,8 @@ public partial class PowerPointHandler
                 // EMF/WMF are vector metafiles browsers cannot display via <img> or
                 // background-image — emitting a data:image/x-emf URI shows a broken-image
                 // icon. Emit the graceful placeholder used for other unrenderable images.
-                if (contentType is "image/x-emf" or "image/x-wmf" or "image/emf" or "image/wmf")
+                // TIFF has no browser decoder either.
+                if (HtmlPreviewHelper.UndecodableImageLabel(contentType) != null)
                 {
                     sb.Append("<div style=\"width:100%;height:100%;background:rgba(128,128,128,0.15);display:flex;align-items:center;justify-content:center;color:rgba(128,128,128,0.5);font-size:12px\">Image</div>");
                 }
