@@ -71,6 +71,10 @@ internal partial class ChartSvgRenderer
             "clusteredcolumn" => "histogram",  // histogram is stored as clusteredColumn layoutId
             _ => "histogram"
         };
+        // A paretoLine series is the cumulative-% overlay derived from the column
+        // series it owns (ownerIdx); it has no data of its own.
+        if (allSeries.RemoveAll(s => s.LayoutId?.InnerText == "paretoLine") > 0 && allSeries.Count > 0)
+            info.ChartType = "pareto";
 
         // Read each series' data from the matching cx:data block (dataId.val → data.id).
         foreach (var series in allSeries)
@@ -102,6 +106,8 @@ internal partial class ChartSvgRenderer
             }
 
             info.Series.Add((seriesName, values));
+            info.BoxQuartileInclusive.Add(series.Descendants<CX.Statistics>().FirstOrDefault()
+                ?.QuartileMethod?.InnerText == "inclusive");
 
             // Series fill color — resolve srgbClr AND schemeClr/sysClr/prstClr through the
             // theme map (ExtractFillColor hex-gates its result, so it is safe to interpolate).
@@ -115,7 +121,10 @@ internal partial class ChartSvgRenderer
             info.Colors.Add(FallbackColors[info.Colors.Count % FallbackColors.Length]);
 
         // ---- Histogram-specific: bin the raw values into columns ----
-        if (info.ChartType == "histogram" && info.Series.Count > 0)
+        // A pareto over categories has none; one over raw numbers is a histogram
+        // whose bins are then ranked.
+        if (info.Series.Count > 0
+            && (info.ChartType == "histogram" || (info.ChartType == "pareto" && info.Categories.Length == 0)))
         {
             var firstSeries = info.Series[0];
             var binning = allSeries.FirstOrDefault()?.Descendants<CX.Binning>().FirstOrDefault();
@@ -667,27 +676,40 @@ internal partial class ChartSvgRenderer
         if (info.Series.Count == 0) return;
 
         // Compute stats per series
-        var stats = info.Series.Select(s => ComputeBoxStats(s.values)).ToList();
+        var stats = info.Series.Select((s, i) =>
+            ComputeBoxStats(s.values, info.BoxQuartileInclusive.ElementAtOrDefault(i))).ToList();
         if (stats.All(s => s == null)) return;
 
         // Global scale includes outliers
         var globalMin = stats.Where(s => s != null).Min(s => s!.Value.allMin);
         var globalMax = stats.Where(s => s != null).Max(s => s!.Value.allMax);
         if (Math.Abs(globalMax - globalMin) < 1e-9) globalMax = globalMin + 1;
-        // Add 5% padding so top/bottom outliers aren't clipped at the edge
-        var pad = (globalMax - globalMin) * 0.05;
-        globalMin -= pad;
-        globalMax += pad;
+        // Office starts the axis at 0 unless the data sits in a narrow band far
+        // above it; keep a tight padded range for that case and for negatives.
+        List<double> ticks;
+        if (globalMin >= 0 && globalMax - globalMin >= globalMax / 6)
+        {
+            var (niceMax, step, n) = ComputeNiceAxis(globalMax);
+            globalMin = 0;
+            globalMax = niceMax;
+            ticks = Enumerable.Range(0, n + 1).Select(t => t * step).ToList();
+        }
+        else
+        {
+            var (lo, hi) = (globalMin, globalMax);
+            var pad = (hi - lo) * 0.05;
+            globalMin -= pad;
+            globalMax += pad;
+            ticks = Enumerable.Range(0, 5).Select(t => lo + (hi - lo) * t / 4).ToList();
+        }
 
         var bw = (double)plotW / info.Series.Count;
         var boxW = bw * 0.5;
 
         double yCoord(double v) => marginTop + plotH - ((v - globalMin) / (globalMax - globalMin)) * plotH;
 
-        // Y axis: a few tick labels for context
-        for (int t = 0; t <= 4; t++)
+        foreach (var v in ticks)
         {
-            var v = globalMin + pad + (globalMax - globalMin - 2 * pad) * t / 4;
             var y = yCoord(v);
             sb.AppendLine($"    <line x1=\"{marginLeft}\" y1=\"{y:F1}\" x2=\"{marginLeft + plotW}\" y2=\"{y:F1}\" stroke=\"{GridColor}\" stroke-dasharray=\"2,2\"/>");
             sb.AppendLine($"    <text x=\"{marginLeft - 3}\" y=\"{y:F1}\" fill=\"{AxisColor}\" font-size=\"{ValFontPx}\" text-anchor=\"end\" dominant-baseline=\"middle\">{FormatNumber(v)}</text>");
@@ -715,7 +737,7 @@ internal partial class ChartSvgRenderer
             sb.AppendLine($"    <line x1=\"{cxCenter - capHalf:F1}\" y1=\"{yWLow:F1}\" x2=\"{cxCenter + capHalf:F1}\" y2=\"{yWLow:F1}\" stroke=\"{color}\" stroke-width=\"1.5\"/>");
             sb.AppendLine($"    <line x1=\"{cxCenter - capHalf:F1}\" y1=\"{yWHigh:F1}\" x2=\"{cxCenter + capHalf:F1}\" y2=\"{yWHigh:F1}\" stroke=\"{color}\" stroke-width=\"1.5\"/>");
             // Box Q1..Q3
-            sb.AppendLine($"    <rect x=\"{boxX:F1}\" y=\"{yWHigh:F1}\" width=\"{boxW:F1}\" height=\"{yWLow - yWHigh:F1}\" fill=\"{color}\" fill-opacity=\"0.25\" stroke=\"{color}\" stroke-width=\"1.5\"/>");
+            sb.AppendLine($"    <rect x=\"{boxX:F1}\" y=\"{yQ3:F1}\" width=\"{boxW:F1}\" height=\"{yQ1 - yQ3:F1}\" fill=\"{color}\" fill-opacity=\"0.25\" stroke=\"{color}\" stroke-width=\"1.5\"/>");
             // Median line
             sb.AppendLine($"    <line x1=\"{boxX:F1}\" y1=\"{yMed:F1}\" x2=\"{boxX + boxW:F1}\" y2=\"{yMed:F1}\" stroke=\"{color}\" stroke-width=\"2.5\"/>");
             // Mean marker: × symbol
@@ -731,23 +753,91 @@ internal partial class ChartSvgRenderer
                 sb.AppendLine($"    <circle cx=\"{cxCenter:F1}\" cy=\"{yo:F1}\" r=\"{r}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"1.2\"/>");
             }
 
+            // Data labels: Office marks every statistic, beside the box.
+            if (info.ShowDataLabelVal)
+            {
+                var labelled = new HashSet<string>();
+                foreach (var (v, y) in new[] { (s.whiskerHigh, yWHigh), (s.q3, yQ3), (s.median, yMed),
+                                               (s.q1, yQ1), (s.whiskerLow, yWLow) })
+                    if (labelled.Add(FormatNumber(v)))
+                        sb.AppendLine($"    <text x=\"{boxX + boxW + 4:F1}\" y=\"{y:F1}\" fill=\"{AxisColor}\" font-size=\"{ValFontPx}\" dominant-baseline=\"middle\">{FormatNumber(v)}</text>");
+                // The mean usually sits next to the median: put it on the other side.
+                sb.AppendLine($"    <text x=\"{boxX - 4:F1}\" y=\"{yMean:F1}\" fill=\"{AxisColor}\" font-size=\"{ValFontPx}\" text-anchor=\"end\" dominant-baseline=\"middle\">{FormatNumber(s.mean)}</text>");
+            }
+
             // Series label
             sb.AppendLine($"    <text x=\"{cxCenter:F1}\" y=\"{marginTop + plotH + 14}\" fill=\"{AxisColor}\" font-size=\"{CatFontPx}\" text-anchor=\"middle\">{HtmlEncode(info.Series[si].name)}</text>");
         }
+    }
+
+    /// <summary>
+    /// Render a pareto chart: columns ranked high to low against the left axis,
+    /// and the cumulative share of the total as a line against a 0–100% right axis.
+    /// </summary>
+    public void RenderCxParetoSvg(StringBuilder sb, ChartInfo info,
+        int marginLeft, int marginTop, int plotW, int plotH)
+    {
+        if (info.Series.Count == 0) return;
+        var values = info.Series[0].values;
+        // Office aggregates repeated categories, then ranks them.
+        var bars = values
+            .Select((v, i) => (name: i < info.Categories.Length ? info.Categories[i] : (i + 1).ToString(), v))
+            .GroupBy(b => b.name)
+            .Select(g => (name: g.Key, v: g.Sum(b => b.v)))
+            .OrderByDescending(b => b.v)
+            .ToList();
+        var total = bars.Sum(b => b.v);
+        if (bars.Count == 0 || total <= 0) return;
+
+        plotW -= ValFontPx * 3 + 6; // room for the right axis labels
+        var (autoMax, autoStep, _) = ComputeNiceAxis(bars[0].v);
+        var axisMax = info.AxisMax ?? autoMax;
+        var step = info.MajorUnit is > 0 ? info.MajorUnit.Value : autoStep;
+        double y(double share) => marginTop + plotH * (1 - Math.Clamp(share, 0, 1));
+
+        for (var v = 0.0; v <= axisMax + step * 1e-6 && step > axisMax / 200; v += step)
+        {
+            sb.AppendLine($"    <line x1=\"{marginLeft}\" y1=\"{y(v / axisMax):F1}\" x2=\"{marginLeft + plotW}\" y2=\"{y(v / axisMax):F1}\" stroke=\"{GridColor}\"/>");
+            sb.AppendLine($"    <text x=\"{marginLeft - 3}\" y=\"{y(v / axisMax):F1}\" fill=\"{AxisColor}\" font-size=\"{ValFontPx}\" text-anchor=\"end\" dominant-baseline=\"middle\">{FormatNumber(v)}</text>");
+        }
+        for (int p = 0; p <= 100; p += 10)
+            sb.AppendLine($"    <text x=\"{marginLeft + plotW + 4}\" y=\"{y(p / 100.0):F1}\" fill=\"{AxisColor}\" font-size=\"{ValFontPx}\" dominant-baseline=\"middle\">{p}%</text>");
+
+        var slot = (double)plotW / bars.Count;
+        var barW = slot / (1 + (info.GapWidth ?? 35) / 100.0); // 35%: what Office draws when the file sets none
+        var barColor = info.Colors[0];
+        var lineColor = FallbackColors[1];
+        var line = new List<string>();
+        var running = 0.0;
+        for (int i = 0; i < bars.Count; i++)
+        {
+            var center = marginLeft + slot * (i + 0.5);
+            var top = y(bars[i].v / axisMax);
+            sb.AppendLine($"    <rect x=\"{center - barW / 2:F1}\" y=\"{top:F1}\" width=\"{barW:F1}\" height=\"{marginTop + plotH - top:F1}\" fill=\"{barColor}\"/>");
+            if (info.ShowDataLabelVal)
+                sb.AppendLine($"    <text x=\"{center:F1}\" y=\"{top - 4:F1}\" fill=\"{AxisColor}\" font-size=\"{ValFontPx}\" text-anchor=\"middle\">{FormatNumber(bars[i].v)}</text>");
+            sb.AppendLine($"    <text x=\"{center:F1}\" y=\"{marginTop + plotH + 14}\" fill=\"{AxisColor}\" font-size=\"{CatFontPx}\" text-anchor=\"middle\">{HtmlEncode(bars[i].name)}</text>");
+            running += bars[i].v;
+            line.Add($"{center:F1},{y(running / total):F1}");
+        }
+        sb.AppendLine($"    <polyline points=\"{string.Join(" ", line)}\" fill=\"none\" stroke=\"{lineColor}\" stroke-width=\"2\"/>");
     }
 
     private record struct BoxStats(
         double whiskerLow, double q1, double median, double q3, double whiskerHigh,
         double mean, double allMin, double allMax, double[] outliers);
 
-    private static BoxStats? ComputeBoxStats(double[] values)
+    private static BoxStats? ComputeBoxStats(double[] values, bool inclusive)
     {
         if (values.Length == 0) return null;
         var sorted = values.OrderBy(v => v).ToArray();
         double Percentile(double p)
         {
             if (sorted.Length == 1) return sorted[0];
-            var idx = p * (sorted.Length - 1);
+            // QUARTILE.INC vs QUARTILE.EXC, the chart's own default.
+            var idx = inclusive
+                ? p * (sorted.Length - 1)
+                : Math.Clamp(p * (sorted.Length + 1) - 1, 0, sorted.Length - 1);
             var lo = (int)Math.Floor(idx);
             var hi = (int)Math.Ceiling(idx);
             var frac = idx - lo;
@@ -788,6 +878,9 @@ internal partial class ChartSvgRenderer
                 return true;
             case "sunburst":
                 RenderCxSunburstSvg(sb, info, marginLeft, marginTop, plotW, plotH);
+                return true;
+            case "pareto":
+                RenderCxParetoSvg(sb, info, marginLeft, marginTop, plotW, plotH);
                 return true;
             case "boxwhisker":
                 RenderCxBoxWhiskerSvg(sb, info, marginLeft, marginTop, plotW, plotH);

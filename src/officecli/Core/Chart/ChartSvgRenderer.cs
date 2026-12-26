@@ -269,6 +269,7 @@ internal partial class ChartSvgRenderer
             case "treemap":
             case "sunburst":
             case "boxwhisker":
+            case "pareto":
             case "combo":
             case "bubble":
             case "scatter":
@@ -3097,6 +3098,8 @@ internal partial class ChartSvgRenderer
         public string ChartType { get; set; } = "column";
         public string[] Categories { get; set; } = [];
         public List<(string name, double[] values)> Series { get; set; } = [];
+        /// <summary>boxWhisker only, per series: cx:statistics/@quartileMethod is "inclusive".</summary>
+        public List<bool> BoxQuartileInclusive { get; set; } = [];
         public List<string> Colors { get; set; } = [];
         // Per-data-point fill overrides for non-pie charts (bar/column). Index =
         // series index; inner dict maps zero-based category idx -> '#'-prefixed
