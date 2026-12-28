@@ -51,8 +51,11 @@ public static class FormulaRefShifter
     //   c1, r1 — first cell column letters (with optional leading $) and row digits
     //   c2, r2 — range end (or empty for single-cell)
     private static readonly Regex CellRefPattern = new(
-        @"(?<![\w.])" +
-        @"(?:(?<sheet>'(?:[^']|'')+'|[A-Za-z_][\w.]*)!)?" +
+        // '!' in the lookbehind: if a sheet prefix is not recognised, leave the
+        // ref alone instead of misreading it as a ref on the current sheet.
+        @"(?<![\w.!])" +
+        // \p{L}: unquoted sheet names may start with any letter (e.g. CJK).
+        @"(?:(?<sheet>'(?:[^']|'')+'|[\p{L}_][\w.]*)!)?" +
         @"(?<c1>\$?[A-Z]{1,3})(?<r1>\$?\d+)" +
         @"(?::(?<c2>\$?[A-Z]{1,3})(?<r2>\$?\d+))?" +
         // (?![\w(]) — also reject when followed by '(' so that function names
