@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="officecli/officecli.csproj" />
+  <Project Path="officecore/officecore.csproj" />
+</Solution>

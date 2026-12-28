@@ -580,7 +580,7 @@ static partial class CommandBuilder
     //   2. If yes, send the command on the main pipe with a generous connect
     //      timeout + a few retries. If the send STILL fails, surface a
     //      distinct "busy" error (exit code 3) instead of falling back to
-    //      DocumentHandlerFactory.Open — the old silent fallback could race
+    //      CliDocumentHandlerFactory.Open — the old silent fallback could race
     //      the live resident and lose writes.
     //   3. If no resident, return null so the caller opens the file directly.
     //
@@ -1526,7 +1526,7 @@ static partial class CommandBuilder
             {
                 writer.WriteStartObject();
                 writer.WritePropertyName("results");
-                System.Text.Json.JsonSerializer.Serialize(writer, results, BatchJsonContext.Default.ListBatchResult);
+                System.Text.Json.JsonSerializer.Serialize(writer, results, CliBatchJsonContext.Default.ListBatchResult);
                 writer.WriteStartObject("summary");
                 writer.WriteNumber("total", totalCount);
                 writer.WriteNumber("executed", results.Count);
@@ -2019,7 +2019,7 @@ static partial class CommandBuilder
     {
         try
         {
-            using var handler = DocumentHandlerFactory.Open(filePath, editable: false);
+            using var handler = CliDocumentHandlerFactory.Open(filePath, editable: false);
             var root = handler.Get("/");
             var protection = root.Format.TryGetValue("protection", out var pVal) ? pVal?.ToString() : "none";
             var enforced = root.Format.TryGetValue("protectionEnforced", out var eVal) && eVal is true;

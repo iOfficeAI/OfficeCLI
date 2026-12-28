@@ -82,7 +82,7 @@ build_config() {
         rm -rf "$TMPDIR"
     done
 
-    rm -rf src/officecli/bin src/officecli/obj
+    rm -rf src/officecli/bin src/officecli/obj src/officecore/bin src/officecore/obj
 
     echo ""
     echo "$CONFIG build complete:"

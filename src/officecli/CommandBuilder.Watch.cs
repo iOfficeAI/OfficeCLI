@@ -60,7 +60,7 @@ static partial class CommandBuilder
                     // No resident — open directly
                     try
                     {
-                        using var handler = DocumentHandlerFactory.Open(file.FullName, editable: false);
+                        using var handler = CliDocumentHandlerFactory.Open(file.FullName, editable: false);
                         if (handler is OfficeCli.Handlers.PowerPointHandler)
                             initialHtml = RenderViaRegistry(handler, "pptx", new OfficeCli.Core.Rendering.RenderOptions());
                         else if (handler is OfficeCli.Handlers.ExcelHandler)

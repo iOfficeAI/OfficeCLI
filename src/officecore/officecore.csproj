@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <RootNamespace>OfficeCli</RootNamespace>
+    <AssemblyName>officecore</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="DocumentFormat.OpenXml" Version="3.4.1" />
+    <!-- Allow the CLI to use internal integration helpers without making them public API. -->
+    <InternalsVisibleTo Include="officecli" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Resources/preview.css;Resources/preview.js;Resources/chartex-colors.xml;Resources/chartex-style.xml"
+                      LogicalName="OfficeCli.Resources.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Resources/cx-gallery/index.json"
+                      LogicalName="OfficeCli.Resources.cx-gallery.index.json" />
+    <EmbeddedResource Include="Resources/cx-gallery/fragments/*.xml"
+                      LogicalName="OfficeCli.Resources.cx-gallery.fragments.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Handlers/Pptx/EffectTemplates/*.xml"
+                      LogicalName="OfficeCli.Handlers.Pptx.EffectTemplates.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>
