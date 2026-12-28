@@ -1,0 +1,7 @@
+﻿################################################################################
+# 此 .gitignore 文件已由 Microsoft(R) Visual Studio 自动创建。
+################################################################################
+
+/src/officecli/bin/Debug/net10.0/win-x64
+/src/officecli/obj
+/src/officecli/.vs/officecli.slnx/FileContentIndex
