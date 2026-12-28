@@ -34,7 +34,7 @@ internal static class WordHtmlRefresh
                 doc.MainDocumentPart!.Document!.Save();
             }
 
-            using (var handler = Handlers.DocumentHandlerFactory.Open(docx, editable: false))
+            using (var handler = Handlers.CliDocumentHandlerFactory.Open(docx, editable: false))
             {
                 Handlers.Rendering.RenderingBootstrap.EnsureRegistered();
                 var renderer = Rendering.RendererRegistry.Default.Resolve(

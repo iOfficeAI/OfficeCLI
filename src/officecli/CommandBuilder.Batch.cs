@@ -97,7 +97,7 @@ static partial class CommandBuilder
             try
             {
                 var output = ExecuteBatchItem(handler, item, json);
-                var warnings = OfficeCli.Core.WarningContext.End();
+                var warnings = OfficeCli.Core.OutputFormatter.ToCliWarnings(OfficeCli.Core.WarningContext.End());
                 if (handler is OfficeCli.Handlers.WordHandler word)
                 {
                     // Word advisories live on the handler rather than in
@@ -128,7 +128,7 @@ static partial class CommandBuilder
                     Item = item,
                     Error = ex.Message,
                     Code = OfficeCli.Core.OutputFormatter.InferErrorCode(ex),
-                    Warnings = OfficeCli.Core.WarningContext.End(),
+                    Warnings = OfficeCli.Core.OutputFormatter.ToCliWarnings(OfficeCli.Core.WarningContext.End()),
                 });
                 if (stopOnError) break;
             }
@@ -622,7 +622,7 @@ static partial class CommandBuilder
             bool batchSuccessLocal;
             try
             {
-                using var handler = DocumentHandlerFactory.Open(workPath, editable: true);
+                using var handler = CliDocumentHandlerFactory.Open(workPath, editable: true);
                 // Protection gate against the just-opened in-memory DOM (one check
                 // for the whole batch; no second file open).
                 if (!force && file.Extension.Equals(".docx", StringComparison.OrdinalIgnoreCase))

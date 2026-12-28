@@ -223,7 +223,7 @@ static partial class CommandBuilder
             // stay in sync.
             var properties = ParsePropsArray(props);
 
-            using var handler = DocumentHandlerFactory.Open(file.FullName, editable: true);
+            using var handler = CliDocumentHandlerFactory.Open(file.FullName, editable: true);
             using var deferredOut = OfficeCli.Core.DeferredStdout.Begin(handler); // #493: print only after the save lands
 
             var outcome = RunSet(handler, file.FullName, path, properties, json, isSelectorSet);

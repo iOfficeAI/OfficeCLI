@@ -61,8 +61,6 @@ internal class CliWarning
     [JsonPropertyName("suggestion")]
     public string? Suggestion { get; set; }
     // Machine-readable correction fields for the query self-correction contract.
-    // Null on warnings without structured data and omitted from JSON
-    // (WhenWritingNull), so these are purely additive for existing consumers.
     [JsonPropertyName("kind")]
     public string? Kind { get; set; }
     [JsonPropertyName("key")]
@@ -71,41 +69,6 @@ internal class CliWarning
     public string? Value { get; set; }
     [JsonPropertyName("available")]
     public string[]? Available { get; set; }
-}
-
-/// <summary>
-/// Thread-static context for capturing warnings during command execution.
-/// </summary>
-internal static class WarningContext
-{
-    [ThreadStatic]
-    private static List<CliWarning>? _warnings;
-
-    public static void Begin() => _warnings = new List<CliWarning>();
-
-    public static void Add(string message, string? code = null, string? suggestion = null)
-    {
-        _warnings?.Add(new CliWarning { Message = message, Code = code, Suggestion = suggestion });
-    }
-
-    public static List<CliWarning>? End()
-    {
-        var result = _warnings;
-        _warnings = null;
-        return result?.Count > 0 ? result : null;
-    }
-
-    public static bool IsActive => _warnings != null;
-
-    /// <summary>
-    /// CONSISTENCY(numfmt-warning): queue for the JSON envelope / batch step when
-    /// a scope is open, otherwise print the plain-mode stderr line.
-    /// </summary>
-    public static void Report(string message, string code, string? suggestion = null)
-    {
-        if (IsActive) Add(message, code, suggestion);
-        else Console.Error.WriteLine($"Warning: {message}");
-    }
 }
 
 [JsonSourceGenerationOptions(
@@ -179,9 +142,17 @@ internal static class OutputFormatter
     /// so the single top-level envelope a command emits picks them up exactly
     /// once. No-op unless the command opted in via WarningContext.Begin().
     /// </summary>
+    internal static List<CliWarning>? ToCliWarnings(IEnumerable<DiagnosticWarning>? diagnostics)
+        => diagnostics?.Select(w => new CliWarning
+        {
+            Message = w.Message,
+            Code = w.Code,
+            Suggestion = w.Suggestion,
+        }).ToList();
+
     private static List<CliWarning>? MergeContextWarnings(List<CliWarning>? warnings)
     {
-        var pending = WarningContext.End();
+        var pending = ToCliWarnings(WarningContext.End());
         if (pending == null) return warnings;
         if (warnings == null || warnings.Count == 0) return pending;
         warnings.AddRange(pending);
@@ -293,7 +264,17 @@ internal static class OutputFormatter
     {
         var result = new ErrorResult { Error = MsysPathHint.AugmentMessage(ex.Message) };
 
-        if (ex is CliException cli)
+        if (ex is DocumentException document)
+        {
+            result.Code = document.Code;
+            result.Suggestion = document.Suggestion;
+            result.ValidValues = document.ValidValues;
+            // Preserve the Excel wide-column diagnostic's CLI-only help hint.
+            if (document.Code == "not_found" && document.Suggestion?.StartsWith("Did you mean: ", StringComparison.Ordinal) == true
+                && document.Message.Contains("columns; did you mean:", StringComparison.Ordinal))
+                result.Help = "Too many columns to list. Run 'query \"table\" --json' and read each table's `columns` field for the full list.";
+        }
+        else if (ex is CliException cli)
         {
             result.Code = cli.Code;
             result.Suggestion = cli.Suggestion;
@@ -318,6 +299,7 @@ internal static class OutputFormatter
     /// </summary>
     internal static string? InferErrorCode(Exception ex)
     {
+        if (ex is DocumentException document) return document.Code;
         if (ex is CliException cli) return cli.Code;
         var tmp = new ErrorResult();
         EnrichFromMessage(tmp, ex);

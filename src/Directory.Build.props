@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <!-- Keep the CLI version and the version stamped into OOXML in sync. -->
+    <Version>1.0.167</Version>
+    <Authors>goworm</Authors>
+    <Company>OfficeCLI</Company>
+    <Copyright>Copyright © 2026 OfficeCLI (https://OfficeCLI.AI)</Copyright>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+</Project>

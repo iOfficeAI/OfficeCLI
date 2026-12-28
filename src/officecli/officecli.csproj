@@ -5,11 +5,6 @@
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>OfficeCli</RootNamespace>
     <AssemblyName>officecli</AssemblyName>
-    <Version>1.0.167</Version>
-    <Authors>goworm</Authors>
-    <Company>OfficeCLI</Company>
-    <Copyright>Copyright © 2026 OfficeCLI (https://OfficeCLI.AI)</Copyright>
-    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>
     <PublishTrimmed>true</PublishTrimmed>
@@ -19,26 +14,13 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="DocumentFormat.OpenXml" Version="3.4.1" />
+    <ProjectReference Include="../officecore/officecore.csproj" />
     <PackageReference Include="System.CommandLine" Version="3.0.0-preview.2.26159.112" />
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Resources/preview.css" />
-    <EmbeddedResource Include="Resources/preview.js" />
     <EmbeddedResource Include="Resources/watch-sse-core.js" />
     <EmbeddedResource Include="Resources/watch-overlay.js" />
-    <EmbeddedResource Include="Resources/cx-gallery/index.json">
-      <LogicalName>OfficeCli.Resources.cx-gallery.index.json</LogicalName>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Resources/cx-gallery/fragments/*.xml">
-      <LogicalName>OfficeCli.Resources.cx-gallery.fragments.%(Filename)%(Extension)</LogicalName>
-    </EmbeddedResource>
-    <EmbeddedResource Include="Resources/chartex-colors.xml" />
-    <EmbeddedResource Include="Resources/chartex-style.xml" />
-    <EmbeddedResource Include="Handlers/Pptx/EffectTemplates/*.xml">
-      <LogicalName>OfficeCli.Handlers.Pptx.EffectTemplates.%(Filename)%(Extension)</LogicalName>
-    </EmbeddedResource>
   </ItemGroup>
 
   <ItemGroup>

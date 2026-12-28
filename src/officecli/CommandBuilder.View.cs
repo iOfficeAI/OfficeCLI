@@ -137,7 +137,7 @@ static partial class CommandBuilder
                 if (withPages) req.Args["page-count"] = "true";
             }, json) is {} rc) return rc;
 
-            using var handler = DocumentHandlerFactory.Open(file.FullName);
+            using var handler = CliDocumentHandlerFactory.Open(file.FullName);
             return RunView(handler, file.FullName, new ViewArgs(mode, start, end, maxLines, issueType, limit, colsStr,
                 pageFilter, browser, outArg, clipArg, screenshotWidth, screenshotHeight, gridCols, renderMode, withPages, json), null);
         }, json); });

@@ -54,7 +54,7 @@ static partial class CommandBuilder
                 if (!string.IsNullOrEmpty(savePath)) req.Args["save"] = savePath;
             }, json) is {} rc) return rc;
 
-            using var handler = DocumentHandlerFactory.Open(file.FullName);
+            using var handler = CliDocumentHandlerFactory.Open(file.FullName);
             var node = GetNodeAtDepth(handler, path, depth);
 
             // CONSISTENCY(get-not-found-exit): some handler Get paths surface
@@ -114,7 +114,7 @@ static partial class CommandBuilder
         var nodes = new List<OfficeCli.Core.DocumentNode>();
         if (paths.Length > 0)
         {
-            using var handler = DocumentHandlerFactory.Open(filePath);
+            using var handler = CliDocumentHandlerFactory.Open(filePath);
             foreach (var p in paths)
             {
                 try
@@ -194,7 +194,7 @@ static partial class CommandBuilder
 
             var format = json ? OutputFormat.Json : OutputFormat.Text;
 
-            using var handler = DocumentHandlerFactory.Open(file.FullName);
+            using var handler = CliDocumentHandlerFactory.Open(file.FullName);
             // CONSISTENCY(cell-selector-alias): the Excel cell selector accepts short
             // aliases (bold -> font.bold, size -> font.size, ...). FilterSelector
             // applies the same normalization, runs the boolean and/or engine, and

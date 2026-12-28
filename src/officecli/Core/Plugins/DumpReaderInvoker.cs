@@ -48,7 +48,7 @@ public static class DumpReaderInvoker
         // theme, or docDefaults for docx; equivalent skeleton for xlsx/pptx).
         // The plugin's batch is expected to define everything it references —
         // round-trip dumps from `officecli dump` do exactly that.
-        BlankDocCreator.Create(tmpOut, locale: null, minimal: true);
+        CliBlankDocCreator.Create(tmpOut, locale: null, minimal: true);
 
         int itemIndex = 0;
         Exception? replayError = null;

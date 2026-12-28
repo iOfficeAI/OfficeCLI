@@ -341,7 +341,7 @@ static partial class CommandBuilder
                 Console.Error.WriteLine($"Overwriting existing file: {file}");
             }
 
-            OfficeCli.BlankDocCreator.Create(file, locale, minimal);
+            OfficeCli.CliBlankDocCreator.Create(file, locale, minimal);
             var fullCreatedPath = Path.GetFullPath(file);
 
             // If a --force overwrite replaced a file that currently has a live
@@ -356,7 +356,7 @@ static partial class CommandBuilder
             {
                 try
                 {
-                    using var watchHandler = OfficeCli.Handlers.DocumentHandlerFactory.Open(fullCreatedPath, editable: false);
+                    using var watchHandler = OfficeCli.Handlers.CliDocumentHandlerFactory.Open(fullCreatedPath, editable: false);
                     NotifyWatch(watchHandler, fullCreatedPath, null);
                 }
                 catch { /* preview refresh is best-effort; the file is already written */ }

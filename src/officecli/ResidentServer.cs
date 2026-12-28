@@ -26,7 +26,7 @@ public class ResidentServer : IDisposable
     // after a successful _handler.Save(). The idle-autosave watchdog uses it
     // to skip flushing when nothing changed since the last save.
     private volatile bool _dirty;
-    // Stderr captured during DocumentHandlerFactory.Open (i.e. while the
+    // Stderr captured during CliDocumentHandlerFactory.Open (i.e. while the
     // constructor was building _handler). At that point there's no
     // per-command Console.SetError scope, so warnings written by plugin
     // invokers (e.g. "dump-reader produced no commands") would otherwise
@@ -242,7 +242,7 @@ public class ResidentServer : IDisposable
         var startupErrSink = new StringWriter();
         var origErr = Console.Error;
         Console.SetError(startupErrSink);
-        try { _handler = DocumentHandlerFactory.Open(_filePath, editable); }
+        try { _handler = CliDocumentHandlerFactory.Open(_filePath, editable); }
         finally { Console.SetError(origErr); }
         var captured = startupErrSink.ToString().TrimEnd('\r', '\n');
         if (captured.Length > 0) _startupStderr = captured;
@@ -800,7 +800,7 @@ public class ResidentServer : IDisposable
             Console.SetError(stderrWriter);
 
             // Replay any stderr captured during the constructor's
-            // DocumentHandlerFactory.Open so plugin-side warnings (e.g.
+            // CliDocumentHandlerFactory.Open so plugin-side warnings (e.g.
             // "dump-reader produced no commands") reach the user on the
             // first command's reply. One-shot drain: subsequent commands
             // see an empty buffer.
@@ -841,7 +841,7 @@ public class ResidentServer : IDisposable
                 // move, swap print plain text) are merged into the envelope built
                 // below; a command that wrapped its own envelope has already
                 // drained them.
-                contextWarnings = OfficeCli.Core.WarningContext.End();
+                contextWarnings = OfficeCli.Core.OutputFormatter.ToCliWarnings(OfficeCli.Core.WarningContext.End());
             }
 
             var stdout = stdoutWriter.ToString().TrimEnd('\r', '\n');
@@ -978,7 +978,7 @@ public class ResidentServer : IDisposable
             if (ex is System.Xml.XmlException && !_dirty)
             {
                 try { _handler.Dispose(); } catch { /* already unusable */ }
-                try { _handler = OfficeCli.Handlers.DocumentHandlerFactory.Open(_filePath, _editable); }
+                try { _handler = OfficeCli.Handlers.CliDocumentHandlerFactory.Open(_filePath, _editable); }
                 catch
                 {
                     // The file may be gone or unreadable right now: retry on the
@@ -1125,7 +1125,7 @@ public class ResidentServer : IDisposable
 
     // BUG-RESIDENT-EDITABLE-DEFAULT: dispose+reopen the handler in writable
     // mode the first time a mutation command runs. The naive Dispose +
-    // DocumentHandlerFactory.Open round-trip mirrors the existing reopen
+    // CliDocumentHandlerFactory.Open round-trip mirrors the existing reopen
     // sites (view-screenshot, page-count, refresh). It runs inside the
     // _commandLock-serialized dispatcher so no caller can hold a stale
     // _handler reference. Once promoted, _editable stays true for the
@@ -1139,7 +1139,7 @@ public class ResidentServer : IDisposable
         if (!_editable)
         {
             _handler.Dispose();
-            _handler = OfficeCli.Handlers.DocumentHandlerFactory.Open(_filePath, editable: true);
+            _handler = OfficeCli.Handlers.CliDocumentHandlerFactory.Open(_filePath, editable: true);
             _editable = true;
         }
         // Resident keeps the document in memory and flushes to disk only on
@@ -1167,7 +1167,7 @@ public class ResidentServer : IDisposable
         var format = request.Json ? OutputFormat.Json : OutputFormat.Text;
         if (_handlerNeedsReopen)
         {
-            _handler = OfficeCli.Handlers.DocumentHandlerFactory.Open(_filePath, _editable);
+            _handler = OfficeCli.Handlers.CliDocumentHandlerFactory.Open(_filePath, _editable);
             _handlerNeedsReopen = false;
         }
 
@@ -1430,7 +1430,7 @@ public class ResidentServer : IDisposable
                 case OfficeCli.Handlers.PowerPointHandler p: p.DiscardOnDispose = true; break;
             }
             try { _handler.Dispose(); } catch { /* discard path */ }
-            _handler = OfficeCli.Handlers.DocumentHandlerFactory.Open(_filePath, editable: true);
+            _handler = OfficeCli.Handlers.CliDocumentHandlerFactory.Open(_filePath, editable: true);
             // Re-establish the resident's long-lived handler invariants
             // (mirrors PromoteToEditable's post-open state): _editable stays
             // latched, deferral re-applies, and memory now equals disk.
@@ -1609,7 +1609,7 @@ public class ResidentServer : IDisposable
             // so the Office app can open the file concurrently; an editable handler
             // holds a write handle that blocks it, so release and reopen that one.
             Release = () => { if (_editable) _handler.Dispose(); },
-            Reopen = () => { if (_editable) _handler = OfficeCli.Handlers.DocumentHandlerFactory.Open(_filePath, _editable); return _handler; },
+            Reopen = () => { if (_editable) _handler = OfficeCli.Handlers.CliDocumentHandlerFactory.Open(_filePath, _editable); return _handler; },
         };
         CommandBuilder.RunView(_handler, _filePath, args, nativeLock);
     }
@@ -1983,7 +1983,7 @@ public class ResidentServer : IDisposable
             try { ok = OfficeCli.Core.WordHtmlRefresh.RefreshViaHtml(_filePath); } catch { }
             if (ok) backend = "html";
         }
-        _handler = OfficeCli.Handlers.DocumentHandlerFactory.Open(_filePath, _editable);
+        _handler = OfficeCli.Handlers.CliDocumentHandlerFactory.Open(_filePath, _editable);
         if (!ok)
         {
             _lastRefreshFailed = true;
