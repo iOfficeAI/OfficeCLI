@@ -155,7 +155,12 @@ static partial class CommandBuilder
                         Code = "missing_prop_flag",
                         Suggestion = $"--prop {kv}"
                     }).ToList();
-                    Console.WriteLine(OutputFormatter.WrapEnvelopeError(
+                    // With other properties to apply, the command goes on and
+                    // prints its own envelope: hand the warnings over to it.
+                    if (props is { Length: > 0 })
+                        foreach (var w in kvWarnings)
+                            OfficeCli.Core.WarningContext.Add(w.Message, w.Code, w.Suggestion);
+                    else Console.WriteLine(OutputFormatter.WrapEnvelopeError(
                         $"Properties specified without --prop flag. Use: officecli set <file> <path> --prop {string.Join(" --prop ", unmatchedKvWarnings)}",
                         kvWarnings));
                 }

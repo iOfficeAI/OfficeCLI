@@ -104,6 +104,8 @@ static partial class CommandBuilder
                         Code = "missing_prop_flag",
                         Suggestion = $"--prop {kv}"
                     }).ToList();
+                    foreach (var w in kvWarnings)
+                        OfficeCli.Core.WarningContext.Add(w.Message, w.Code, w.Suggestion);
                     Console.Error.WriteLine("WARNING: Properties specified without --prop flag.");
                 }
                 else

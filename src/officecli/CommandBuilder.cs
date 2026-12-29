@@ -663,8 +663,11 @@ static partial class CommandBuilder
             // (the fresh resident that answered never saw the old marker), so
             // fold it into the envelope's warnings[] here.
             var stdout = response.Stdout;
-            if (lostEdits != null && !string.IsNullOrEmpty(stdout))
-                stdout = MergeWarningIntoEnvelope(stdout, lostEdits, ResidentDirtyMarker.WarningCode) ?? stdout;
+            // Warnings raised before the command was forwarded live on this side too.
+            var pending = OfficeCli.Core.WarningContext.End() ?? (lostEdits == null ? []
+                : [new CliWarning { Message = lostEdits, Code = ResidentDirtyMarker.WarningCode }]);
+            foreach (var w in string.IsNullOrEmpty(stdout) ? [] : pending)
+                stdout = MergeWarningIntoEnvelope(stdout, w) ?? stdout;
             if (!string.IsNullOrEmpty(stdout))
                 Console.WriteLine(stdout);
         }
@@ -681,14 +684,16 @@ static partial class CommandBuilder
 
 
     /// <summary>Append one warning to a JSON envelope's warnings[]; null when the text is not an envelope.</summary>
-    private static string? MergeWarningIntoEnvelope(string envelopeJson, string message, string code)
+    private static string? MergeWarningIntoEnvelope(string envelopeJson, CliWarning warning)
     {
         try
         {
             var node = System.Text.Json.Nodes.JsonNode.Parse(envelopeJson) as System.Text.Json.Nodes.JsonObject;
             if (node == null) return null;
             var warnings = node["warnings"] as System.Text.Json.Nodes.JsonArray ?? new System.Text.Json.Nodes.JsonArray();
-            warnings.Add(new System.Text.Json.Nodes.JsonObject { ["message"] = message, ["code"] = code });
+            var item = new System.Text.Json.Nodes.JsonObject { ["message"] = warning.Message, ["code"] = warning.Code };
+            if (warning.Suggestion != null) item["suggestion"] = warning.Suggestion;
+            warnings.Add(item);
             node["warnings"] = warnings;
             return node.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         }
