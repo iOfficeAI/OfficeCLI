@@ -106,6 +106,10 @@ internal static class SsrfGuard
     /// True only for globally-routable addresses. Blocks loopback, private
     /// (RFC1918), link-local (incl. 169.254.0.0/16 cloud-metadata), unique-local
     /// IPv6 (fc00::/7), multicast and unspecified — the SSRF target ranges.
+    /// IPv6 forms that carry an IPv4 address (IPv4-mapped, IPv4-compatible,
+    /// NAT64 64:ff9b::/96, 6to4 2002::/16) are judged by that IPv4 address,
+    /// since a gateway delivers the connection to it; NAT64 local-use
+    /// 64:ff9b:1::/48 and Teredo 2001:0::/32 are never treated as public.
     /// </summary>
     public static bool IsPublicAddress(IPAddress address)
     {
@@ -115,27 +119,39 @@ internal static class SsrfGuard
         if (addr.Equals(IPAddress.Any) || addr.Equals(IPAddress.IPv6Any)) return false;
 
         if (addr.AddressFamily == AddressFamily.InterNetwork)
-        {
-            var b = addr.GetAddressBytes(); // big-endian
-            if (b[0] == 10) return false;                                   // 10.0.0.0/8
-            if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return false;      // 172.16.0.0/12
-            if (b[0] == 192 && b[1] == 168) return false;                   // 192.168.0.0/16
-            if (b[0] == 169 && b[1] == 254) return false;                   // 169.254.0.0/16 link-local (cloud metadata)
-            if (b[0] == 127) return false;                                  // 127.0.0.0/8
-            if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return false;     // 100.64.0.0/10 CGNAT
-            if (b[0] == 0) return false;                                    // 0.0.0.0/8
-            if (b[0] >= 224) return false;                                  // 224.0.0.0/4 multicast + 240/4 reserved
-            return true;
-        }
+            return IsPublicIPv4(addr.GetAddressBytes());
 
         if (addr.AddressFamily == AddressFamily.InterNetworkV6)
         {
             if (addr.IsIPv6LinkLocal || addr.IsIPv6SiteLocal || addr.IsIPv6Multicast) return false;
             var b = addr.GetAddressBytes();
             if ((b[0] & 0xFE) == 0xFC) return false;                        // fc00::/7 unique-local
+            if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0 && b[3] == 0) return false; // 2001:0::/32 Teredo
+            if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xFF && b[3] == 0x9B)
+            {
+                if (b[4] == 0 && b[5] == 1) return false;                   // 64:ff9b:1::/48 NAT64 local-use
+                if (b.AsSpan(4, 8).IndexOfAnyExcept((byte)0) < 0)
+                    return IsPublicIPv4(b[12..16]);                         // 64:ff9b::/96 NAT64 well-known
+            }
+            if (b[0] == 0x20 && b[1] == 0x02) return IsPublicIPv4(b[2..6]); // 2002::/16 6to4
+            if (b.AsSpan(0, 12).IndexOfAnyExcept((byte)0) < 0)
+                return IsPublicIPv4(b[12..16]);                             // ::a.b.c.d IPv4-compatible
             return true;
         }
 
         return false;
+    }
+
+    private static bool IsPublicIPv4(byte[] b) // big-endian
+    {
+        if (b[0] == 10) return false;                                       // 10.0.0.0/8
+        if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return false;          // 172.16.0.0/12
+        if (b[0] == 192 && b[1] == 168) return false;                       // 192.168.0.0/16
+        if (b[0] == 169 && b[1] == 254) return false;                       // 169.254.0.0/16 link-local (cloud metadata)
+        if (b[0] == 127) return false;                                      // 127.0.0.0/8
+        if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return false;         // 100.64.0.0/10 CGNAT
+        if (b[0] == 0) return false;                                        // 0.0.0.0/8
+        if (b[0] >= 224) return false;                                      // 224.0.0.0/4 multicast + 240/4 reserved
+        return true;
     }
 }
