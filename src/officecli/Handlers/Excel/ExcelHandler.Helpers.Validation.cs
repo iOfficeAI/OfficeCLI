@@ -479,6 +479,49 @@ public partial class ExcelHandler
                 $"Cross-workbook references like '{formula}' require an externalLinks part which officecli doesn't expose; use raw-set for this case");
     }
 
+    private const string ListCallPattern = @"[\p{L}_][\p{L}\p{N}_.]*\((?>[^()]+|(?<d>\()|(?<-d>\)))*(?(d)(?!))\)";
+    private const string ListSheetPattern = @"(?:'(?:[^']|'')+'|[^'!:,()""]+)!";
+
+    // A cell, column, row or range, sheet-qualified or not; a sheet-qualified
+    // defined name; or one function call.
+    private static readonly System.Text.RegularExpressions.Regex ListReferencePattern = new(
+        $@"^(?<sheet>{ListSheetPattern})?(?:"
+        + @"(?<area>\$?[A-Za-z]{1,3}\$?[1-9][0-9]*(?::\$?[A-Za-z]{1,3}\$?[1-9][0-9]*)?"
+        + @"|\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}|\$?[1-9][0-9]*:\$?[1-9][0-9]*)"
+        + @"|(?<name>[\p{L}_\\][\p{L}\p{N}_.]*)"
+        + $@")$|^{ListCallPattern}$",
+        System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    // A1:INDEX(…) and the like: a formula elsewhere, but not a list source.
+    private static readonly System.Text.RegularExpressions.Regex ListComputedRangePattern = new(
+        $@"^(?:(?:{ListSheetPattern})?\$?[A-Za-z]{{1,3}}\$?[1-9][0-9]*:{ListCallPattern}"
+        + $@"|{ListCallPattern}:(?:{ListCallPattern}|(?:{ListSheetPattern})?\$?[A-Za-z]{{1,3}}\$?[1-9][0-9]*))$",
+        System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>
+    /// The value as a list-validation source when the WHOLE of it is a reference
+    /// or a function call, else null. Looking for a '!' or ':' anywhere in the
+    /// text took option lists such as "Ziel:Nord,Ziel:Sued" for references and
+    /// stored them unquoted, so Excel read them as a broken range — or ran a
+    /// function call that was only meant as text.
+    /// </summary>
+    private static string? ListSourceExpression(string value)
+    {
+        // A reference to a deleted sheet or range; carried as it is stored.
+        if (value.Contains("#REF!", StringComparison.OrdinalIgnoreCase)) return value;
+        var m = ListReferencePattern.Match(value);
+        if (!m.Success) return null;
+        var sheet = m.Groups["sheet"];
+        // A bare name is left to the caller, which also handles one-item lists.
+        if (!sheet.Success) return m.Groups["name"].Success ? null : value;
+        if (sheet.Value[0] == '\'') return value;
+        // "My Sheet!A1:A3" can only mean the range, but Excel refuses the file
+        // unless the sheet name is quoted. A name after such a prefix is text.
+        var quoted = Core.ModernFunctionQualifier.QuoteSheetNameForRef(sheet.Value[..^1]) + "!";
+        if (quoted[0] == '\'' && m.Groups["name"].Success) return null;
+        return quoted + value[sheet.Length..];
+    }
+
     // Normalize user-supplied data-validation formula values so Excel accepts
     // them. `type=list` auto-quotes bare lists. `type=time` accepts HH:MM /
     // HH:MM:SS and converts to the Excel time serial fraction. `type=date`
@@ -495,10 +538,14 @@ public partial class ExcelHandler
             // formula-ref (e.g. `=VOpts`, `=$Z$1:$Z$5`) — strip the `=`
             // (OOXML `<x:formula1>` expects the body without one) and
             // pass through without quoting.
+            if (ListComputedRangePattern.IsMatch(value.TrimStart('=')))
+                throw new ArgumentException(
+                    $"Validation list source '{value.TrimStart('=')}' is a range with a function at one end, and Excel refuses a file that has one. "
+                    + "Use OFFSET(...), or give the range a defined name and use that name.");
             if (value.StartsWith("="))
                 return value.Substring(1);
-            if (value.StartsWith("\"") || value.Contains("!") || value.Contains(":"))
-                return value;
+            if (value.StartsWith("\"")) return value;
+            if (ListSourceExpression(value) is { } source) return source;
             if (value.Contains(','))
                 return $"\"{value}\"";
             // A bare unquoted value is valid as a list source if it's a legal

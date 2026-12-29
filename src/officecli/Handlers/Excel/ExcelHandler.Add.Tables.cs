@@ -576,7 +576,9 @@ public partial class ExcelHandler
             // Embedded double quotes inside a literal list (not a range ref)
             // produce list literals Excel refuses to open — empirically
             // verified; reject rather than write a corrupt file.
-            if (dv.Type?.Value == DataValidationValues.List)
+            // A formula source (INDIRECT("Lists!A1:A3")) may contain them.
+            if (dv.Type?.Value == DataValidationValues.List
+                && !dvFormula1.StartsWith('=') && ListSourceExpression(dvFormula1) == null)
             {
                 var inner = dvFormula1.Trim();
                 if (inner.StartsWith('"') && inner.EndsWith('"') && inner.Length >= 2)

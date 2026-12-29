@@ -329,6 +329,12 @@ public static partial class ExcelBatchEmitter
                     props[key] = b ? "true" : "false";
             }
             if (!props.ContainsKey("ref")) continue;
+            // A stored list source is always a formula. Where add would take its
+            // text for a list of options, the leading '=' says which it is.
+            if (props.GetValueOrDefault("type") == "list"
+                && props.TryGetValue("formula1", out var source)
+                && ExcelHandler.NormalizeValidationFormula(source, DocumentFormat.OpenXml.Spreadsheet.DataValidationValues.List) != source)
+                props["formula1"] = "=" + source;
             items.Add(new BatchItem { Command = "add", Parent = sheetPath, Type = "validation", Props = props });
         }
     }
