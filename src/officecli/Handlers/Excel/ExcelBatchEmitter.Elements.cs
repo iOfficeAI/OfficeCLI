@@ -523,6 +523,14 @@ public static partial class ExcelBatchEmitter
                 continue;
             }
             items.Add(new BatchItem { Command = "add", Parent = sheetPath, Type = "sparkline", Props = props });
+            // A group whose cells are not one block: the node describes the
+            // first, the others share every setting.
+            foreach (var (location, dataRange) in xl.GetSparklineCells(sheetPath, i).Skip(1))
+                items.Add(new BatchItem
+                {
+                    Command = "add", Parent = sheetPath, Type = "sparkline",
+                    Props = new(props, StringComparer.OrdinalIgnoreCase) { ["location"] = location, ["dataRange"] = dataRange }
+                });
         }
     }
 

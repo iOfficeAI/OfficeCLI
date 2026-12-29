@@ -1524,18 +1524,7 @@ public partial class ExcelHandler
                 if (parsed.Sheet != null && !sheetName.Equals(parsed.Sheet, StringComparison.OrdinalIgnoreCase))
                     continue;
 
-                var ws = GetSheet(worksheetPart);
-                var extList = ws.GetFirstChild<WorksheetExtensionList>();
-                if (extList == null) continue;
-
-                var spkExt = extList.Elements<WorksheetExtension>()
-                    .FirstOrDefault(e => e.Uri == "{05C60535-1F16-4fd2-B633-E4A46CF9E463}");
-                if (spkExt == null) continue;
-
-                var spkGroups = spkExt.GetFirstChild<X14.SparklineGroups>();
-                if (spkGroups == null) continue;
-
-                var groups = spkGroups.Elements<X14.SparklineGroup>().ToList();
+                var groups = GetSparklineGroups(GetSheet(worksheetPart));
                 for (int i = 0; i < groups.Count; i++)
                     results.Add(SparklineGroupToNode(sheetName, groups[i], i + 1));
             }

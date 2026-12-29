@@ -26,6 +26,7 @@ public partial class ExcelHandler
             ?? throw new ArgumentException($"Sparkline[{spkIdx}] not found in sheet '{spkSheet}'");
 
         var unsup = new List<string>();
+        string? newRange = null, newLocation = null;
         foreach (var (key, value) in properties)
         {
             switch (key.ToLowerInvariant())
@@ -93,13 +94,8 @@ public partial class ExcelHandler
                     // Same shape guard as Add: garbage landed verbatim in
                     // <xne:f> and real Excel refused the file.
                     ValidateSparklineRange(value);
-                    var newRangeRef = value.Contains('!') ? value : $"{spkSheet}!{value}";
-                    foreach (var spk in spkGroup.Descendants<X14.Sparkline>())
-                    {
-                        var f = spk.GetFirstChild<DocumentFormat.OpenXml.Office.Excel.Formula>();
-                        if (f != null) f.Text = newRangeRef;
-                        else spk.InsertAt(new DocumentFormat.OpenXml.Office.Excel.Formula(newRangeRef), 0);
-                    }
+                    newRange = value.Contains('!') ? value
+                        : $"{Core.ModernFunctionQualifier.QuoteSheetNameForRef(spkSheet)}!{value}";
                     break;
                 }
                 case "location" or "cell":
@@ -107,13 +103,7 @@ public partial class ExcelHandler
                     // CONSISTENCY(sparkline-sqref): mirrors AddSparkline — strip sheet
                     // prefix so <xm:sqref> stays bare ST_Sqref. Without this, Excel
                     // silently drops the entire <extLst> on load.
-                    var newSqref = NormalizeSparklineSqref(value, spkSheet);
-                    foreach (var spk in spkGroup.Descendants<X14.Sparkline>())
-                    {
-                        var r = spk.GetFirstChild<DocumentFormat.OpenXml.Office.Excel.ReferenceSequence>();
-                        if (r != null) r.Text = newSqref;
-                        else spk.AppendChild(new DocumentFormat.OpenXml.Office.Excel.ReferenceSequence(newSqref));
-                    }
+                    newLocation = NormalizeSparklineSqref(value, spkSheet);
                     break;
                 }
                 default:
@@ -121,6 +111,16 @@ public partial class ExcelHandler
                     break;
             }
         }
+        if (newRange != null || newLocation != null)
+        {
+            var current = CombineSparkline(ReadSparklineCells(spkGroup));
+            if (current == null && (newRange == null || newLocation == null))
+                throw new ArgumentException(
+                    $"Sparkline[{spkIdx}] covers cells that do not form one block; set dataRange and location together.");
+            SetSparklineCells(spkGroup, SplitSparkline(
+                newRange ?? current!.Value.DataRange, newLocation ?? current!.Value.Location));
+        }
+        EnsureSparklineContainer(GetSheet(spkWorksheet));
         SaveWorksheet(spkWorksheet);
         return unsup;
     }

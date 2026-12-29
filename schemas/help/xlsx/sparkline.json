@@ -26,7 +26,7 @@
     },
     "dataRange": {
       "type": "string",
-      "description": "source data range (e.g. A1:A10).",
+      "description": "source data range (e.g. A1:A10). One row or column per location cell.",
       "aliases": ["datarange", "range", "data"],
       "add": true, "set": true, "get": true,
       "examples": ["--prop dataRange=A1:A10"],
@@ -35,7 +35,7 @@
     },
     "location": {
       "type": "string",
-      "description": "target cell address.",
+      "description": "target cell, or a single row or column of cells (F1:F5): each cell then shows one row or column of dataRange.",
       "aliases": ["cell", "ref"],
       "add": true, "set": true, "get": true,
       "examples": ["--prop location=B1"],

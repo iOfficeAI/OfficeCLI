@@ -16,7 +16,7 @@ namespace OfficeCli.Handlers;
 public partial class ExcelHandler
 {
 
-    internal static DocumentNode SparklineGroupToNode(string sheetName, X14.SparklineGroup spkGroup, int index)
+    internal DocumentNode SparklineGroupToNode(string sheetName, X14.SparklineGroup spkGroup, int index)
     {
         var node = new DocumentNode
         {
@@ -45,15 +45,11 @@ public partial class ExcelHandler
         node.Format["type"] = spkType;
 
         // Color
-        var colorRgb = spkGroup.SeriesColor?.Rgb?.Value;
-        node.Format["color"] = colorRgb != null
-            ? ParseHelpers.FormatHexColor(colorRgb)
-            : "#4472C4";
+        node.Format["color"] = SparklineColorHex(spkGroup.SeriesColor) ?? "#4472C4";
 
         // Negative color
-        var negColorRgb = spkGroup.NegativeColor?.Rgb?.Value;
-        if (negColorRgb != null)
-            node.Format["negativeColor"] = ParseHelpers.FormatHexColor(negColorRgb);
+        if (SparklineColorHex(spkGroup.NegativeColor) is string negColor)
+            node.Format["negativeColor"] = negColor;
 
         // Boolean flags
         if (spkGroup.Markers?.Value == true) node.Format["markers"] = true;
@@ -65,16 +61,16 @@ public partial class ExcelHandler
 
         // Marker colors — Add persists these into the x14 group; without the
         // readback they were invisible to Get and dropped by dump round-trips.
-        if (spkGroup.HighMarkerColor?.Rgb?.Value is string spkHiMc)
-            node.Format["highMarkerColor"] = ParseHelpers.FormatHexColor(spkHiMc);
-        if (spkGroup.LowMarkerColor?.Rgb?.Value is string spkLoMc)
-            node.Format["lowMarkerColor"] = ParseHelpers.FormatHexColor(spkLoMc);
-        if (spkGroup.FirstMarkerColor?.Rgb?.Value is string spkFiMc)
-            node.Format["firstMarkerColor"] = ParseHelpers.FormatHexColor(spkFiMc);
-        if (spkGroup.LastMarkerColor?.Rgb?.Value is string spkLaMc)
-            node.Format["lastMarkerColor"] = ParseHelpers.FormatHexColor(spkLaMc);
-        if (spkGroup.MarkersColor?.Rgb?.Value is string spkMkMc)
-            node.Format["markersColor"] = ParseHelpers.FormatHexColor(spkMkMc);
+        if (SparklineColorHex(spkGroup.HighMarkerColor) is string spkHiMc)
+            node.Format["highMarkerColor"] = spkHiMc;
+        if (SparklineColorHex(spkGroup.LowMarkerColor) is string spkLoMc)
+            node.Format["lowMarkerColor"] = spkLoMc;
+        if (SparklineColorHex(spkGroup.FirstMarkerColor) is string spkFiMc)
+            node.Format["firstMarkerColor"] = spkFiMc;
+        if (SparklineColorHex(spkGroup.LastMarkerColor) is string spkLaMc)
+            node.Format["lastMarkerColor"] = spkLaMc;
+        if (SparklineColorHex(spkGroup.MarkersColor) is string spkMkMc)
+            node.Format["markersColor"] = spkMkMc;
 
         // Line weight
         if (spkGroup.LineWeight?.HasValue == true)
@@ -95,14 +91,15 @@ public partial class ExcelHandler
         if (spkGroup.RightToLeft?.Value == true) node.Format["rightToLeft"] = true;
         if (spkGroup.DateAxis?.Value == true) node.Format["dateAxis"] = true;
 
-        // Cell / range from first sparkline element
-        var firstSparkline = spkGroup.GetFirstChild<X14.Sparklines>()?.GetFirstChild<X14.Sparkline>();
-        if (firstSparkline != null)
+        // Cell / range of the whole group, or of its first sparkline when the
+        // cells do not form one block.
+        var spkCells = ReadSparklineCells(spkGroup);
+        if (spkCells.Count > 0)
         {
             // CONSISTENCY(canonical-key): schema canonical keys are 'location'
             // (target cell) and 'dataRange' (source range). 'cell'/'range' are
             // legacy aliases retained on input.
-            var cell = firstSparkline.ReferenceSequence?.Text ?? "";
+            var (formulaText, cell) = CombineSparkline(spkCells) ?? spkCells[0];
             node.Format["location"] = cell;
 
             // Strip the sheet prefix only when it names this sparkline's OWN
@@ -111,7 +108,6 @@ public partial class ExcelHandler
             // A prefix naming a DIFFERENT sheet is a genuine cross-sheet
             // qualifier and must be preserved (R3-8) so the range stays
             // unambiguous and round-trips.
-            var formulaText = firstSparkline.Formula?.Text ?? "";
             var excl = formulaText.IndexOf('!');
             if (excl >= 0)
             {
@@ -128,6 +124,12 @@ public partial class ExcelHandler
 
         return node;
     }
+
+    /// <summary>A sparkline color as #RRGGBB: literal, or the theme slot Excel itself writes.</summary>
+    private string? SparklineColorHex(X14.ColorType? color) =>
+        color?.Rgb?.Value is string rgb ? ParseHelpers.FormatHexColor(rgb)
+        : color?.Theme?.Value is uint theme ? ResolveThemeColor(theme, color.Tint?.Value)
+        : null;
 
     private List<DocumentNode> GetSheetChildNodes(string sheetName, SheetData sheetData, int depth, WorksheetPart? worksheetPart = null)
     {

@@ -1590,10 +1590,7 @@ public partial class ExcelHandler
                      : "line";
             // Series color: mirror the reader (Helpers.Node) — fall back to
             // default blue only when no <x14:colorSeries rgb=...> is stored.
-            var seriesRgb = group.SeriesColor?.Rgb?.Value;
-            var seriesColor = seriesRgb != null
-                ? ParseHelpers.FormatHexColor(seriesRgb)
-                : "#4472C4";
+            var seriesColor = SparklineColorHex(group.SeriesColor) ?? "#4472C4";
             foreach (var spk in group.Descendants<X14.Sparkline>())
             {
                 var dataRange = spk.Formula?.Text;

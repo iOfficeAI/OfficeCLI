@@ -818,12 +818,25 @@ public partial class ExcelHandler
     // conditional formatting, x14 data validations, timeline).
     private static readonly HashSet<string> DumpHandledExtUris = new(StringComparer.OrdinalIgnoreCase)
     {
-        "{05C60535-1F16-4fd2-B633-E4A46CF9E463}",
+        SparklineExtUri,
+        LegacySparklineExtUri,
         "{725AE2AE-9491-48be-B2B4-4EB974FC3084}",
         "{78C0D931-6437-407d-A8EE-F0AAD7539E65}",
         "{B025F937-C7B1-47D3-B67F-A62EFF666E3E}",
         "{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236}",
     };
+
+    /// <summary>Host cell and data range of every sparkline in a group the
+    /// indexed node cannot describe as one block; empty otherwise.</summary>
+    internal List<(string Location, string DataRange)> GetSparklineCells(string sheetPath, int groupIndex)
+    {
+        var worksheet = FindWorksheet(sheetPath.TrimStart('/'));
+        var group = worksheet == null ? null : GetSparklineGroup(worksheet, groupIndex);
+        if (group == null) return [];
+        var cells = ReadSparklineCells(group);
+        return CombineSparkline(cells) != null ? []
+            : cells.Where(c => c.DataRange != "" && c.Location != "").Select(c => (c.Location, c.DataRange)).ToList();
+    }
 
     public List<(string Element, string Reason)> GetDumpUnsupportedFeatures(string sheetName)
     {
@@ -851,6 +864,12 @@ public partial class ExcelHandler
                     $"worksheet extension {uri} is not round-tripped by dump; its content will be missing after replay"));
             }
         }
+
+        var sparklineAxes = GetSparklineGroups(ws).Count(g => g.ManualMin != null || g.ManualMax != null
+            || g.MinAxisType != null || g.MaxAxisType != null || g.DisplayHidden != null);
+        if (sparklineAxes > 0)
+            result.Add(("sparkline axis",
+                $"{sparklineAxes} sparkline group(s) set a vertical-axis scale or show hidden cells; that is not round-tripped by dump"));
 
         // Threaded comments (Excel 365) live in a relationship-linked
         // WorksheetThreadedCommentsPart, not in the worksheet XML, so the

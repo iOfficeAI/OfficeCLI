@@ -1076,38 +1076,13 @@ public partial class ExcelHandler
         // <xne:f> and real Excel refused the file (0x800A03EC) while schema
         // validation stayed green.
         ValidateSparklineRange(spkRange);
-        var spkFormulaRef = spkRange.Contains('!') ? spkRange : $"{spkSheetName}!{spkRange}";
-        var sparkline = new X14.Sparkline
-        {
-            Formula = new DocumentFormat.OpenXml.Office.Excel.Formula(spkFormulaRef),
-            ReferenceSequence = new DocumentFormat.OpenXml.Office.Excel.ReferenceSequence(spkCell)
-        };
-        var sparklines = new X14.Sparklines();
-        sparklines.Append(sparkline);
-        spkGroup.Append(sparklines);
+        var spkFormulaRef = spkRange.Contains('!') ? spkRange
+            : $"{Core.ModernFunctionQualifier.QuoteSheetNameForRef(spkSheetName)}!{spkRange}";
+        SetSparklineCells(spkGroup, SplitSparkline(spkFormulaRef, spkCell));
 
         // Add to worksheet extension list
         var spkWs = GetSheet(spkWorksheet);
-        var spkExtList = spkWs.GetFirstChild<WorksheetExtensionList>()
-            ?? spkWs.AppendChild(new WorksheetExtensionList());
-
-        // Find existing sparkline extension or create new one
-        var spkExt = spkExtList.Elements<WorksheetExtension>()
-            .FirstOrDefault(e => e.Uri == "{05C60535-1F16-4fd2-B633-E4A46CF9E463}");
-        X14.SparklineGroups spkGroups;
-        if (spkExt != null)
-        {
-            spkGroups = spkExt.GetFirstChild<X14.SparklineGroups>()
-                ?? spkExt.AppendChild(new X14.SparklineGroups());
-        }
-        else
-        {
-            spkExt = new WorksheetExtension { Uri = "{05C60535-1F16-4fd2-B633-E4A46CF9E463}" };
-            spkExt.AddNamespaceDeclaration("x14", "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main");
-            spkGroups = new X14.SparklineGroups();
-            spkExt.Append(spkGroups);
-            spkExtList.Append(spkExt);
-        }
+        var spkGroups = EnsureSparklineContainer(spkWs);
 
         spkGroups.Append(spkGroup);
 
@@ -1131,7 +1106,7 @@ public partial class ExcelHandler
         SaveWorksheet(spkWorksheet);
 
         // Count all sparkline groups to determine index
-        var allSpkGroups = spkGroups.Elements<X14.SparklineGroup>().ToList();
+        var allSpkGroups = GetSparklineGroups(spkWs);
         var spkIdx = PathIndex.FromArrayIndex(allSpkGroups.IndexOf(spkGroup));
         return $"/{spkSheetName}/sparkline[{spkIdx}]";
     }

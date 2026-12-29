@@ -121,18 +121,7 @@ public partial class ExcelHandler
     /// </summary>
     internal X14.SparklineGroup? GetSparklineGroup(WorksheetPart worksheet, int index)
     {
-        var ws = GetSheet(worksheet);
-        var extList = ws.GetFirstChild<WorksheetExtensionList>();
-        if (extList == null) return null;
-
-        var spkExt = extList.Elements<WorksheetExtension>()
-            .FirstOrDefault(e => e.Uri == "{05C60535-1F16-4fd2-B633-E4A46CF9E463}");
-        if (spkExt == null) return null;
-
-        var spkGroups = spkExt.GetFirstChild<X14.SparklineGroups>();
-        if (spkGroups == null) return null;
-
-        var groups = spkGroups.Elements<X14.SparklineGroup>().ToList();
+        var groups = GetSparklineGroups(GetSheet(worksheet));
         if (index < 1 || index > groups.Count) return null;
         return groups[index - 1];
     }
