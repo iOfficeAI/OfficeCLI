@@ -739,41 +739,11 @@ public partial class PowerPointHandler
     // ==================== Layout/Master Placeholder Rendering ====================
 
     /// <summary>
-    /// Render visible placeholders from SlideLayout and SlideMaster that are not
-    /// overridden by the slide itself. This includes footers, slide numbers,
-    /// date/time, logos, and decorative shapes from the layout/master.
+    /// Render what the slide inherits from its SlideLayout and SlideMaster:
+    /// logos and decorative shapes, never their placeholders.
     /// </summary>
     private void RenderLayoutPlaceholders(StringBuilder sb, SlidePart slidePart, Dictionary<string, string> themeColors, int slideNum = 1)
     {
-        // Collect placeholder identifiers already present on the slide
-        var slidePlaceholders = new HashSet<string>();
-        var slideShapeTree = GetSlide(slidePart).CommonSlideData?.ShapeTree;
-        if (slideShapeTree != null)
-        {
-            foreach (var shape in slideShapeTree.Elements<Shape>())
-            {
-                var ph = shape.NonVisualShapeProperties?.ApplicationNonVisualDrawingProperties
-                    ?.GetFirstChild<PlaceholderShape>();
-                if (ph?.Index?.HasValue == true) slidePlaceholders.Add($"idx:{ph.Index.Value}");
-                if (ph?.Type?.HasValue == true) slidePlaceholders.Add($"type:{ph.Type.InnerText}");
-            }
-            // A filled picture placeholder is a <p:pic>, not a <p:sp> — it
-            // occupies its layout slot just the same.
-            foreach (var pic in slideShapeTree.Elements<Picture>())
-            {
-                var ph = pic.NonVisualPictureProperties?.ApplicationNonVisualDrawingProperties
-                    ?.GetFirstChild<PlaceholderShape>();
-                if (ph?.Index?.HasValue == true) slidePlaceholders.Add($"idx:{ph.Index.Value}");
-                if (ph?.Type?.HasValue == true) slidePlaceholders.Add($"type:{ph.Type.InnerText}");
-            }
-        }
-
-        // <p:hf> gates (issue #466, symptom 2): a metadata slot the layout/master
-        // turns off is skipped by both inherited passes, same mechanism as a
-        // slot the slide supplies itself.
-        foreach (var key in SlideComposition.HiddenMetadataSlotKeys(slidePart))
-            slidePlaceholders.Add(key);
-
         // CONSISTENCY(layer-paint-order): the two inherited passes are emitted
         // master first, layout second, because that emission order IS the
         // stacking order — the slide markup carries no z-index, so a shape's
@@ -791,30 +761,18 @@ public partial class PowerPointHandler
         // own showMasterSp="0" drops only the master's (see SlideComposition).
         var showMasterSp = SlideComposition.ShowMasterShapes(slidePart);
         if (masterPart != null && showMasterSp)
-            RenderInheritedShapes(sb, masterPart.SlideMaster?.CommonSlideData?.ShapeTree, masterPart, slidePlaceholders, themeColors, slideNum);
+            RenderInheritedShapes(sb, masterPart.SlideMaster?.CommonSlideData?.ShapeTree, masterPart, themeColors, slideNum);
 
         if (layoutPart != null && SlideComposition.ShowLayoutShapes(slidePart))
-            RenderInheritedShapes(sb, layoutPart.SlideLayout?.CommonSlideData?.ShapeTree, layoutPart, slidePlaceholders, themeColors, slideNum);
+            RenderInheritedShapes(sb, layoutPart.SlideLayout?.CommonSlideData?.ShapeTree, layoutPart, themeColors, slideNum);
     }
 
-    // RenderInheritedShapes — render the layout/master shapes that the slide
-    // doesn't override. Two rules:
-    //
-    //   1. Layout/master placeholders never contribute TEXT — what's in their
-    //      <p:txBody> is edit-prompt boilerplate ("Click to add title", "单击
-    //      此处添加正文"). Real content always lives on the slide. The only
-    //      placeholders whose text IS legitimately layout/master-supplied are
-    //      the four metadata slots (date/footer/header/slide number); keep
-    //      those.
-    //
-    //   2. ECMA-376 §19.3.1.36: a <p:ph> with no `type` attribute defaults to
-    //      `obj`. Open XML SDK exposes this as `Type.HasValue == false`, so
-    //      type-based logic that hinges on HasValue silently misses these
-    //      shapes — that was the bug behind issue #79: a layout body
-    //      placeholder authored without an explicit type leaked its prompt
-    //      text onto the slide.
+    // RenderInheritedShapes — render the decoration of a layout or master. A
+    // placeholder there is a template for the slide's own placeholder and is
+    // never drawn itself, whatever its type, text or fill: PowerPoint shows a
+    // footer, date or slide number only on a slide that has that placeholder.
     private void RenderInheritedShapes(StringBuilder sb, ShapeTree? shapeTree, OpenXmlPart part,
-        HashSet<string> skipIndices, Dictionary<string, string> themeColors, int slideNum = 1)
+        Dictionary<string, string> themeColors, int slideNum = 1)
     {
         if (shapeTree == null) return;
 
@@ -823,16 +781,15 @@ public partial class PowerPointHandler
             // CONSISTENCY(hidden-gate): a decoration marked hidden stays hidden in the
             // composition too — <p:cNvPr hidden="1"> means the shape is not drawn,
             // wherever it lives, so this pass must not paint it onto the slide.
-            if (SlideComposition.IsHidden(element)) continue;
+            if (SlideComposition.IsHidden(element) || SlideComposition.IsPlaceholder(element)) continue;
             switch (element)
             {
                 case Shape shape:
-                    RenderInheritedShape(sb, shape, part, skipIndices, themeColors, slideNum);
+                    RenderInheritedShape(sb, shape, part, themeColors, slideNum);
                     break;
                 // R12-1: PowerPoint renders group/connector/graphic-frame
                 // decoration from the layout/master tree too. The old code
                 // (`if (element is not Shape shape) continue;`) dropped them.
-                // These are never placeholders, so no skip-index logic applies.
                 case GroupShape grp:
                     RenderGroup(sb, grp, part, themeColors);
                     break;
@@ -853,37 +810,16 @@ public partial class PowerPointHandler
         // Also render pictures from layout/master (logos, decorative images)
         foreach (var pic in shapeTree.Elements<Picture>())
         {
-            if (SlideComposition.IsHidden(pic)) continue;
+            if (SlideComposition.IsHidden(pic) || SlideComposition.IsPlaceholder(pic)) continue;
             RenderPicture(sb, pic, part, themeColors);
         }
     }
 
     private void RenderInheritedShape(StringBuilder sb, Shape shape, OpenXmlPart part,
-        HashSet<string> skipIndices, Dictionary<string, string> themeColors, int slideNum = 1)
+        Dictionary<string, string> themeColors, int slideNum = 1)
     {
-        var ph = shape.NonVisualShapeProperties?.ApplicationNonVisualDrawingProperties
-            ?.GetFirstChild<PlaceholderShape>();
-
-        bool suppressText = false;
-        if (ph != null)
-        {
-            // Slide already supplies this slot — slide content wins.
-            if (ph.Index?.HasValue == true && skipIndices.Contains($"idx:{ph.Index.Value}"))
-                return;
-            if (ph.Type?.HasValue == true && skipIndices.Contains($"type:{ph.Type.InnerText}"))
-                return;
-
-            // ECMA-376 default: absent type == obj. Without this, a body
-            // placeholder authored without an explicit type sneaks past
-            // every type-based check.
-            var type = ph.Type?.HasValue == true ? ph.Type.Value : PlaceholderValues.Object;
-            suppressText = !IsLayoutSuppliedTextPlaceholder(type);
-        }
-
-        // Skip shapes with no visual content. When text is suppressed, treat
-        // it as empty: a content placeholder with only prompt text and no
-        // fill/outline isn't worth an empty box on the slide.
-        var text = suppressText ? "" : GetShapeText(shape);
+        // Skip shapes with no visual content.
+        var text = GetShapeText(shape);
         var spPr = shape.ShapeProperties;
         var hasFill = spPr?.GetFirstChild<Drawing.SolidFill>() != null
             || spPr?.GetFirstChild<Drawing.GradientFill>() != null
@@ -912,13 +848,6 @@ public partial class PowerPointHandler
         if (string.IsNullOrWhiteSpace(text) && !hasFill && !hasLine)
             return;
 
-        RenderShape(sb, shape, part, themeColors, suppressText: suppressText, slideNumber: slideNum);
+        RenderShape(sb, shape, part, themeColors, slideNumber: slideNum);
     }
-
-    private static bool IsLayoutSuppliedTextPlaceholder(PlaceholderValues type) =>
-        type == PlaceholderValues.DateAndTime
-        || type == PlaceholderValues.Footer
-        || type == PlaceholderValues.Header
-        || type == PlaceholderValues.SlideNumber;
-
 }

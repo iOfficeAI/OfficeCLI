@@ -93,28 +93,14 @@ internal static class SlideComposition
         return slideFlag?.HasValue != true || slideFlag.Value;
     }
 
-    // ==================== Header/Footer Gates ====================
-
     /// <summary>
-    /// The metadata slots (<c>dt</c>, <c>ftr</c>, <c>hdr</c>, <c>sldNum</c>) a slide
-    /// does NOT display, as <c>type:&lt;ph type&gt;</c> skip keys for the inherited
-    /// passes. &lt;p:hf&gt; on the layout overrides the master's; an absent flag
-    /// means shown. The master's footer placeholder holds the footer TEXT, but
-    /// &lt;p:hf ftr="0"/&gt; means "do not display it" — without this gate every
-    /// slide inherited the text. A slide's own metadata shape is not gated: it
-    /// was placed on that slide deliberately.
+    /// Whether an element carries a <c>&lt;p:ph&gt;</c>. On a layout or master such
+    /// an element is a template and is not drawn on the slide.
     /// </summary>
-    public static IEnumerable<string> HiddenMetadataSlotKeys(SlidePart slidePart)
-    {
-        var layoutHf = slidePart.SlideLayoutPart?.SlideLayout?.GetFirstChild<HeaderFooter>();
-        var masterHf = slidePart.SlideLayoutPart?.SlideMasterPart?.SlideMaster?.GetFirstChild<HeaderFooter>();
-        static bool Shown(BooleanValue? layout, BooleanValue? master)
-            => layout?.HasValue == true ? layout.Value : master?.HasValue != true || master.Value;
-        if (!Shown(layoutHf?.DateTime, masterHf?.DateTime)) yield return "type:dt";
-        if (!Shown(layoutHf?.Footer, masterHf?.Footer)) yield return "type:ftr";
-        if (!Shown(layoutHf?.Header, masterHf?.Header)) yield return "type:hdr";
-        if (!Shown(layoutHf?.SlideNumber, masterHf?.SlideNumber)) yield return "type:sldNum";
-    }
+    public static bool IsPlaceholder(OpenXmlElement element) =>
+        element.Elements().FirstOrDefault(e => e.LocalName.StartsWith("nv", StringComparison.Ordinal))
+            ?.GetFirstChild<ApplicationNonVisualDrawingProperties>()
+            ?.GetFirstChild<PlaceholderShape>() != null;
 
     // ==================== Placeholder Slot Matching ====================
 

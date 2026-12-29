@@ -188,22 +188,6 @@ public partial class PowerPointHandler
     private void RenderLayoutPlaceholdersSvg(StringBuilder sb, StringBuilder defs, ref int defId,
         SlidePart slidePart, Dictionary<string, string> themeColors)
     {
-        var slidePlaceholders = new HashSet<string>();
-        var slideShapeTree = GetSlide(slidePart).CommonSlideData?.ShapeTree;
-        if (slideShapeTree != null)
-        {
-            foreach (var shape in slideShapeTree.Elements<Shape>())
-            {
-                var ph = shape.NonVisualShapeProperties?.ApplicationNonVisualDrawingProperties
-                    ?.GetFirstChild<PlaceholderShape>();
-                if (ph?.Index?.HasValue == true) slidePlaceholders.Add($"idx:{ph.Index.Value}");
-                if (ph?.Type?.HasValue == true) slidePlaceholders.Add($"type:{ph.Type.InnerText}");
-            }
-        }
-
-        foreach (var key in SlideComposition.HiddenMetadataSlotKeys(slidePart))
-            slidePlaceholders.Add(key);
-
         // CONSISTENCY(layer-paint-order): master first, layout second — SVG paints
         // in document order, so this is what puts master decoration at the bottom
         // of the stack, the way PowerPoint composes the slide (issue #466,
@@ -213,15 +197,15 @@ public partial class PowerPointHandler
 
         if (masterPart != null && SlideComposition.ShowMasterShapes(slidePart))
             RenderInheritedShapesSvg(sb, defs, ref defId, masterPart.SlideMaster?.CommonSlideData?.ShapeTree,
-                masterPart, slidePlaceholders, themeColors);
+                masterPart, themeColors);
 
         if (layoutPart != null && SlideComposition.ShowLayoutShapes(slidePart))
             RenderInheritedShapesSvg(sb, defs, ref defId, layoutPart.SlideLayout?.CommonSlideData?.ShapeTree,
-                layoutPart, slidePlaceholders, themeColors);
+                layoutPart, themeColors);
     }
 
     private void RenderInheritedShapesSvg(StringBuilder sb, StringBuilder defs, ref int defId,
-        ShapeTree? shapeTree, OpenXmlPart part, HashSet<string> skipIndices,
+        ShapeTree? shapeTree, OpenXmlPart part,
         Dictionary<string, string> themeColors)
     {
         if (shapeTree == null) return;
@@ -232,20 +216,9 @@ public partial class PowerPointHandler
             // composition too — <p:cNvPr hidden="1"> means the shape is not drawn,
             // wherever it lives, so this pass must not paint it onto the slide.
             if (SlideComposition.IsHidden(element)) continue;
-            if (element is not Shape shape) continue;
-
-            var ph = shape.NonVisualShapeProperties?.ApplicationNonVisualDrawingProperties
-                ?.GetFirstChild<PlaceholderShape>();
-            if (ph != null)
-            {
-                if (ph.Index?.HasValue == true && skipIndices.Contains($"idx:{ph.Index.Value}")) continue;
-                if (ph.Type?.HasValue == true && skipIndices.Contains($"type:{ph.Type.InnerText}")) continue;
-                if (string.IsNullOrWhiteSpace(GetShapeText(shape))) continue;
-            }
-            else
-            {
-                if (shape.ShapeProperties?.Transform2D == null) continue;
-            }
+            // A layout/master placeholder is never drawn (see RenderInheritedShapes).
+            if (element is not Shape shape || SlideComposition.IsPlaceholder(shape)) continue;
+            if (shape.ShapeProperties?.Transform2D == null) continue;
 
             RenderShapeSvg(sb, defs, ref defId, shape, part, themeColors);
         }
