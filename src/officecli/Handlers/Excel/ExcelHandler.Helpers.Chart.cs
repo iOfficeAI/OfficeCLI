@@ -409,7 +409,7 @@ public partial class ExcelHandler
         // references as a data source, so do the same here.
         var trimmedInput = dataRange.Trim();
         if (!trimmedInput.Contains('!') && !trimmedInput.Contains(':') &&
-            System.Text.RegularExpressions.Regex.IsMatch(trimmedInput, @"^[A-Za-z_][A-Za-z0-9_\.]*$"))
+            System.Text.RegularExpressions.Regex.IsMatch(trimmedInput, @"^[\p{L}_][\w\.]*$"))
         {
             var workbook = _doc.WorkbookPart?.Workbook;
             var defNames = workbook?.GetFirstChild<DefinedNames>();

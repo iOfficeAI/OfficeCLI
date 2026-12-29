@@ -122,7 +122,7 @@ internal static partial class ChartHelper
         // Mandatory sheet prefix (Sheet1! or 'Sheet with spaces'!), single
         // cell A1 or $A$1, optionally followed by :A1 range of size 1.
         return System.Text.RegularExpressions.Regex.IsMatch(trimmed,
-            @"^(?:'[^']+'!|[A-Za-z_][\w\.]*!)\$?[A-Za-z]+\$?\d+(?::\$?[A-Za-z]+\$?\d+)?$");
+            @"^(?:'[^']+'!|[\p{L}_][\w\.]*!)\$?[A-Za-z]+\$?\d+(?::\$?[A-Za-z]+\$?\d+)?$");
     }
 
     /// <summary>

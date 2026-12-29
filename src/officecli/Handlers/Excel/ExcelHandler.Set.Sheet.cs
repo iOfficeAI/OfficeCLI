@@ -87,15 +87,13 @@ public partial class ExcelHandler
                         // Excel stores sheet references in formulas as either:
                         //   SimpleSheetName!A1      (no spaces/special chars)
                         //   'Sheet With Spaces'!A1  (name with spaces or special chars)
-                        static bool NeedsQuoting(string n) =>
-                            n.Any(c => char.IsWhiteSpace(c) || c is '\'' or '[' or ']' or ':' or '*' or '?' or '/' or '\\');
                         // BUG R4-B: ECMA-376 §18.17 requires inner apostrophes to be
                         // doubled inside a quoted sheet identifier — e.g. "Bob's Sheet"
                         // serializes as 'Bob''s Sheet'!A1. Without escaping, the
                         // resulting formula text is parser-ambiguous (Excel can read
                         // it but a strict tokenizer treats the lone apostrophe as the
                         // closing quote and corrupts the reference).
-                        static string FormulaRef(string n) => NeedsQuoting(n) ? $"'{n.Replace("'", "''")}'" : n;
+                        static string FormulaRef(string n) => Core.ModernFunctionQualifier.QuoteSheetNameForRef(n);
 
                         var oldRef = FormulaRef(oldName) + "!";
                         var newRef = FormulaRef(value) + "!";
@@ -106,8 +104,8 @@ public partial class ExcelHandler
                         {
                             foreach (var dn in definedNames.Elements<DefinedName>())
                             {
-                                if (dn.Text != null && dn.Text.Contains(oldRef, StringComparison.OrdinalIgnoreCase))
-                                    dn.Text = dn.Text.Replace(oldRef, newRef, StringComparison.OrdinalIgnoreCase);
+                                if (dn.Text != null && dn.Text.Contains('!'))
+                                    dn.Text = Core.FormulaRefShifter.RenameSheetPrefix(dn.Text, oldRef, newRef);
                             }
                         }
                         // Update formula references in all cells across all sheets
@@ -118,7 +116,7 @@ public partial class ExcelHandler
                             foreach (var cell in sd.Descendants<Cell>())
                             {
                                 if (cell.CellFormula?.Text != null &&
-                                    cell.CellFormula.Text.Contains(oldRef, StringComparison.OrdinalIgnoreCase))
+                                    cell.CellFormula.Text.Contains('!'))
                                 {
                                     // R3 BUG-2: must skip string literals — INDIRECT("Sheet1!A1")
                                     // is a user-typed string, not a reference, and Excel preserves
@@ -165,9 +163,9 @@ public partial class ExcelHandler
                                 bool changed = false;
                                 foreach (var f in chartPart.ChartSpace.Descendants<DocumentFormat.OpenXml.Drawing.Charts.Formula>())
                                 {
-                                    if (f.Text != null && f.Text.Contains(oldRef, StringComparison.OrdinalIgnoreCase))
+                                    if (f.Text != null && f.Text.Contains('!'))
                                     {
-                                        f.Text = f.Text.Replace(oldRef, newRef, StringComparison.OrdinalIgnoreCase);
+                                        f.Text = Core.FormulaRefShifter.RenameSheetPrefix(f.Text, oldRef, newRef);
                                         changed = true;
                                     }
                                 }
@@ -184,9 +182,9 @@ public partial class ExcelHandler
                                 bool changed = false;
                                 foreach (var f in extChartPart.ChartSpace.Descendants<DocumentFormat.OpenXml.Office2016.Drawing.ChartDrawing.Formula>())
                                 {
-                                    if (f.Text != null && f.Text.Contains(oldRef, StringComparison.OrdinalIgnoreCase))
+                                    if (f.Text != null && f.Text.Contains('!'))
                                     {
-                                        f.Text = f.Text.Replace(oldRef, newRef, StringComparison.OrdinalIgnoreCase);
+                                        f.Text = Core.FormulaRefShifter.RenameSheetPrefix(f.Text, oldRef, newRef);
                                         changed = true;
                                     }
                                 }
@@ -210,9 +208,9 @@ public partial class ExcelHandler
                             bool wsChanged = false;
                             foreach (var f in wsRoot.Descendants<DocumentFormat.OpenXml.Office.Excel.Formula>())
                             {
-                                if (f.Text != null && f.Text.Contains(oldRef, StringComparison.OrdinalIgnoreCase))
+                                if (f.Text != null && f.Text.Contains('!'))
                                 {
-                                    f.Text = f.Text.Replace(oldRef, newRef, StringComparison.OrdinalIgnoreCase);
+                                    f.Text = Core.FormulaRefShifter.RenameSheetPrefix(f.Text, oldRef, newRef);
                                     wsChanged = true;
                                 }
                             }
@@ -224,33 +222,33 @@ public partial class ExcelHandler
                             // the anchor on render.
                             foreach (var s in wsRoot.Descendants<DocumentFormat.OpenXml.Office.Excel.ReferenceSequence>())
                             {
-                                if (s.Text != null && s.Text.Contains(oldRef, StringComparison.OrdinalIgnoreCase))
+                                if (s.Text != null && s.Text.Contains('!'))
                                 {
-                                    s.Text = s.Text.Replace(oldRef, newRef, StringComparison.OrdinalIgnoreCase);
+                                    s.Text = Core.FormulaRefShifter.RenameSheetPrefix(s.Text, oldRef, newRef);
                                     wsChanged = true;
                                 }
                             }
                             foreach (var f in wsRoot.Descendants<Formula1>())
                             {
-                                if (f.Text != null && f.Text.Contains(oldRef, StringComparison.OrdinalIgnoreCase))
+                                if (f.Text != null && f.Text.Contains('!'))
                                 {
-                                    f.Text = f.Text.Replace(oldRef, newRef, StringComparison.OrdinalIgnoreCase);
+                                    f.Text = Core.FormulaRefShifter.RenameSheetPrefix(f.Text, oldRef, newRef);
                                     wsChanged = true;
                                 }
                             }
                             foreach (var f in wsRoot.Descendants<Formula2>())
                             {
-                                if (f.Text != null && f.Text.Contains(oldRef, StringComparison.OrdinalIgnoreCase))
+                                if (f.Text != null && f.Text.Contains('!'))
                                 {
-                                    f.Text = f.Text.Replace(oldRef, newRef, StringComparison.OrdinalIgnoreCase);
+                                    f.Text = Core.FormulaRefShifter.RenameSheetPrefix(f.Text, oldRef, newRef);
                                     wsChanged = true;
                                 }
                             }
                             foreach (var f in wsRoot.Descendants<Formula>())
                             {
-                                if (f.Text != null && f.Text.Contains(oldRef, StringComparison.OrdinalIgnoreCase))
+                                if (f.Text != null && f.Text.Contains('!'))
                                 {
-                                    f.Text = f.Text.Replace(oldRef, newRef, StringComparison.OrdinalIgnoreCase);
+                                    f.Text = Core.FormulaRefShifter.RenameSheetPrefix(f.Text, oldRef, newRef);
                                     wsChanged = true;
                                 }
                             }
@@ -261,9 +259,9 @@ public partial class ExcelHandler
                             foreach (var hl in wsRoot.Descendants<Hyperlink>())
                             {
                                 var loc = hl.Location?.Value;
-                                if (loc != null && loc.Contains(oldRef, StringComparison.OrdinalIgnoreCase))
+                                if (loc != null && loc.Contains('!'))
                                 {
-                                    hl.Location = loc.Replace(oldRef, newRef, StringComparison.OrdinalIgnoreCase);
+                                    hl.Location = Core.FormulaRefShifter.RenameSheetPrefix(loc, oldRef, newRef);
                                     wsChanged = true;
                                 }
                             }

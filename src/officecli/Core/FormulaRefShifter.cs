@@ -51,8 +51,10 @@ public static class FormulaRefShifter
     //   c1, r1 — first cell column letters (with optional leading $) and row digits
     //   c2, r2 — range end (or empty for single-cell)
     private static readonly Regex CellRefPattern = new(
-        @"(?<![\w.])" +
-        @"(?:(?<sheet>'(?:[^']|'')+'|[A-Za-z_][\w.]*)!)?" +
+        // '!' in the lookbehind: a ref behind a prefix this pattern does not
+        // recognise belongs to that prefix, never to the formula's own sheet.
+        @"(?<![\w.!])" +
+        @"(?:(?<sheet>'(?:[^']|'')+'|[\p{L}_][\w.]*)!)?" +
         @"(?<c1>\$?[A-Z]{1,3})(?<r1>\$?\d+)" +
         @"(?::(?<c2>\$?[A-Z]{1,3})(?<r2>\$?\d+))?" +
         // (?![\w(]) — also reject when followed by '(' so that function names
@@ -378,8 +380,20 @@ public static class FormulaRefShifter
         if (string.IsNullOrEmpty(formula) || string.IsNullOrEmpty(oldRef)
             || oldRef.Equals(newRef, StringComparison.Ordinal))
             return formula;
-        return WalkFormulaTokens(formula, chunk =>
-            chunk.Replace(oldRef, newRef, StringComparison.OrdinalIgnoreCase));
+        return WalkFormulaTokens(formula, chunk => RenameSheetPrefix(chunk, oldRef, newRef));
+    }
+
+    /// <summary>
+    /// The prefix rewrite itself, for text that is one reference rather than a
+    /// formula. Matches the name both bare and quoted (quotes are optional for a
+    /// simple name) and only as a whole: renaming "Data" leaves "MyData!" alone.
+    /// </summary>
+    internal static string RenameSheetPrefix(string text, string oldRef, string newRef)
+    {
+        var name = oldRef.TrimEnd('!');
+        if (name.Length > 1 && name[0] == '\'' && name[^1] == '\'') name = name[1..^1].Replace("''", "'");
+        var pattern = $@"(?<![\w.'])(?:'{Regex.Escape(name.Replace("'", "''"))}'|{Regex.Escape(name)})!";
+        return Regex.Replace(text, pattern, _ => newRef, RegexOptions.IgnoreCase);
     }
 
     /// <summary>

@@ -653,7 +653,7 @@ public partial class ExcelHandler
         // marker, not a reference to a sheet named "REF" — classifying it as a
         // missing sheet sent users hunting for a sheet that never existed.
         foreach (System.Text.RegularExpressions.Match m in
-                 System.Text.RegularExpressions.Regex.Matches(scan, @"(?<![A-Za-z0-9_'.#])([A-Za-z_][A-Za-z0-9_.]*)!"))
+                 System.Text.RegularExpressions.Regex.Matches(scan, @"(?<![\w'.#])([\p{L}_][\w.]*)!"))
         {
             if (!names.Contains(m.Groups[1].Value)) return true;
         }
