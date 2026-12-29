@@ -525,7 +525,7 @@ public partial class ExcelHandler
     /// (Sheet1!$A$2:$A$N cats / Sheet1!$B$2… values / Sheet1!$B$1 series name)
     /// onto the HOST worksheet cells named by dataRange — issue #176. Column
     /// translation: embedded col A = the dataRange's category column, embedded
-    /// col B+i = the i-th series column. Rows translate to the dataRange's
+    /// col B+i = the i-th plotted column. Rows translate to the dataRange's
     /// data window (header row excluded). A series-name formula is dropped
     /// (cached literal kept) when the range has no header row; a category
     /// formula follows the explicit `categories=` ref when one was given,
@@ -548,7 +548,7 @@ public partial class ExcelHandler
             {
                 // Series-name header cell (embedded row 1, col B+i).
                 if (!geo.HasHeaderRow) { f.Remove(); continue; }
-                var col = ColumnIndexToName(geo.FirstSeriesColIdx + embCol - 2);
+                var col = ColumnIndexToName(geo.SeriesColIdxs[embCol - 2]);
                 f.Text = $"{sheet}!${col}${geo.HeaderRow}";
                 continue;
             }
@@ -575,7 +575,7 @@ public partial class ExcelHandler
                 continue;
             }
             // Series values (embedded col B+i).
-            var valCol = ColumnIndexToName(geo.FirstSeriesColIdx + embCol - 2);
+            var valCol = ColumnIndexToName(geo.SeriesColIdxs[embCol - 2]);
             f.Text = $"{sheet}!${valCol}${geo.DataStartRow}:${valCol}${geo.EndRow}";
         }
     }

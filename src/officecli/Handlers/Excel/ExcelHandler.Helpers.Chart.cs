@@ -392,7 +392,7 @@ public partial class ExcelHandler
     internal sealed record ChartRangeGeometry(
         string SheetName,
         int CatColIdx,
-        int FirstSeriesColIdx,
+        IReadOnlyList<int> SeriesColIdxs,
         int HeaderRow,
         int DataStartRow,
         int EndRow,
@@ -541,11 +541,41 @@ public partial class ExcelHandler
             }
         }
 
+        // A column of text has nothing to plot: it would become a series of
+        // zeros that is easy to miss, so it is left out and named in a warning.
+        // Cells that merely lack a number (blank, error, a formula with no
+        // result yet) do not make a column text.
+        bool IsTextCell(string cellRef)
+            => IsStringTypedHeader(cellRef)
+                && cellLookup[cellRef] is { Length: > 0 } text
+                && text != "#OCLI_NOTEVAL!"
+                && !double.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, out _);
+        bool IsTextColumn(string colName)
+        {
+            bool sawText = false;
+            for (int r = dataStartRow; r <= endRow; r++)
+            {
+                var cellRef = $"{colName}{r}";
+                if (IsTextCell(cellRef)) sawText = true;
+                else if (!string.IsNullOrEmpty(cellLookup.GetValueOrDefault(cellRef))) return false;
+            }
+            return sawText;
+        }
+
         var seriesData = new List<(string name, double[] values)>();
+        var seriesCols = new List<int>();
+        var textCols = new List<string>();
         int seriesIdx = 1;
         for (int c = firstSeriesCol; c <= endColIdx; c++)
         {
             var colName = IndexToColumnName(c);
+            if (IsTextColumn(colName))
+            {
+                var header = hasHeaderRow ? cellLookup.GetValueOrDefault($"{colName}{startRow}") : null;
+                textCols.Add(string.IsNullOrEmpty(header) ? colName : $"{colName} ({header})");
+                continue;
+            }
+            seriesCols.Add(c);
             string seriesName;
             if (hasHeaderRow)
             {
@@ -605,8 +635,20 @@ public partial class ExcelHandler
             seriesIdx++;
         }
 
+        if (textCols.Count > 0)
+        {
+            var named = $"dataRange column{(textCols.Count > 1 ? "s" : "")} {string.Join(", ", textCols)}";
+            if (seriesData.Count == 0)
+                throw new ArgumentException(
+                    $"{named} hold{(textCols.Count > 1 ? "" : "s")} text, not numbers, so there is nothing to plot. "
+                    + "Include a column of numbers in dataRange.");
+            Core.WarningContext.Report(
+                $"{named} hold{(textCols.Count > 1 ? "" : "s")} text, not numbers, and {(textCols.Count > 1 ? "were" : "was")} left out of the chart.",
+                "chart_text_column_skipped");
+        }
+
         var geometry = new ChartRangeGeometry(
-            rangeSheetName, startColIdx, firstSeriesCol, startRow, dataStartRow,
+            rangeSheetName, startColIdx, seriesCols, startRow, dataStartRow,
             endRow, hasHeaderRow, hasExplicitCategories, explicitCategoriesRef);
         return (seriesData, categories.ToArray(), geometry);
     }
