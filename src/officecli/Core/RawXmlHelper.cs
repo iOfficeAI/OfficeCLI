@@ -666,6 +666,9 @@ internal static class RawXmlHelper
         }
         // The IEnumerable is lazy — iterate with try/catch so one bad
         // error entry does not abort the rest.
+        // The validator stops at the first bad child of an element, so an error
+        // dropped below as a known false positive may hide a real one behind it.
+        var maskedStyleRunProps = new List<(OpenXmlElement Node, string? Path, string? Part)>();
         using var enumerator = raw.GetEnumerator();
         while (true)
         {
@@ -699,6 +702,8 @@ internal static class RawXmlHelper
                     e.Description,
                     e.Path?.XPath,
                     e.Part?.Uri.ToString()));
+                if (e.Node != null && IsBenignStyleRunPropertyError(errors[^1]))
+                    maskedStyleRunProps.Add((e.Node, errors[^1].Path, errors[^1].Part));
             }
             catch (Exception ex)
             {
@@ -723,6 +728,16 @@ internal static class RawXmlHelper
         // <w:highlight/> in a style's rPr is reported as an invalid child. Word
         // opens such files without complaint (issue #434).
         errors.RemoveAll(IsBenignStyleRunPropertyError);
+        foreach (var (node, path, part) in maskedStyleRunProps)
+        {
+            var rest = node.CloneNode(true);
+            foreach (var child in rest.ChildElements
+                .Where(c => StyleRunPropertyChildrenMissingFromSdkParticle.Contains(c.LocalName)).ToList())
+                child.Remove();
+            foreach (var e in validator.Validate(rest).Where(e => ReferenceEquals(e.Node, rest)
+                && e.Description.Contains("child element", StringComparison.OrdinalIgnoreCase)))
+                errors.Add(new ValidationError(e.ErrorType.ToString(), e.Description, path, part));
+        }
         return errors;
     }
 
