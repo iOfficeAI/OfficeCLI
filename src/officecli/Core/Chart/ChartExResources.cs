@@ -49,7 +49,7 @@ internal static class ChartExResources
             var wsPart = wbPart.AddNewPart<WorksheetPart>();
             var sheetData = new SheetData();
 
-            int rowCount = categories?.Length ?? (seriesData.Count > 0 ? seriesData[0].values.Length : 0);
+            int rowCount = seriesData.Select(s => s.values.Length).Append(categories?.Length ?? 0).Max();
 
             // Row 1 — headers: A1 is empty, B1..K1 are series names.
             var headerRow = new Row { RowIndex = 1U };

@@ -168,6 +168,11 @@ public partial class ExcelHandler
             // tries to resolve rId1 against this chart's rels and errors out.
             var extData = cxChartSpace.Descendants<CX.ExternalData>().FirstOrDefault();
             extData?.Remove();
+            // A lone box group is labelled with its series name, which has no
+            // cells of its own on the host sheet: keep the cached label only.
+            if (ChartExBuilder.IsBoxWhisker(chartType))
+                foreach (var dim in cxChartSpace.Descendants<CX.StringDimension>())
+                    dim.RemoveAllChildren<CX.Formula>();
             // Rewrite cx:f references to the actual host cells.
             // BuildExtendedChartSpace hardcodes the embedded-xlsx layout
             // (Sheet1!$A$2:… — correct for PPT/Word, whose chart data lives in
@@ -485,7 +490,7 @@ public partial class ExcelHandler
             cell.CellValue = new CellValue(seriesData[s].name);
         }
         // Data rows: A = category, B/C/... = series values
-        var rowCount = categories?.Length ?? seriesData.Max(s => s.values.Length);
+        var rowCount = Math.Max(categories?.Length ?? 0, seriesData.Max(s => s.values.Length));
         for (int r = 0; r < rowCount; r++)
         {
             if (categories != null && r < categories.Length)

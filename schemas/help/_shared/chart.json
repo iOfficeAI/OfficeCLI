@@ -828,7 +828,7 @@
       "add": true,
       "set": true,
       "get": true,
-      "description": "legend position. 'none'/'false' hides; otherwise place at top|t, bottom|b, left|l, right|r, topRight|tr. Hyphen and underscore variants accepted.",
+      "description": "legend position. 'none'/'false' hides; otherwise place at top|t, bottom|b, left|l, right|r, topRight|tr. Hyphen and underscore variants accepted. A boxWhisker chart with several series gets a bottom legend by default, because Office cannot name the groups on its axis.",
       "examples": [
         "--prop legend=bottom",
         "--prop legend=none"

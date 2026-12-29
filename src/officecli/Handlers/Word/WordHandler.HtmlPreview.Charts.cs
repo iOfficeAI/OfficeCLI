@@ -148,7 +148,9 @@ public partial class WordHandler
             };
 
             var titleH = string.IsNullOrEmpty(info.Title) ? 0 : 24;
-            var chartSvgH = svgH - titleH;
+            var legendSide = info.HasLegend && info.LegendPos is "r" or "l";
+            var legendTop = info.HasLegend && info.LegendPos == "t";
+            var chartSvgH = svgH - titleH - (info.HasLegend && !legendSide ? 24 : 0);
             if (chartSvgH < 80) return;
 
             sb.Append("<div style=\"margin:0.5em 0;text-align:center\">");
@@ -157,9 +159,17 @@ public partial class WordHandler
                 double.TryParse(info.TitleFontSize.Replace("pt", ""), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var wTitlePt);
                 sb.Append($"<div style=\"font-weight:bold;margin-bottom:4px;font-size:{info.TitleFontSize}\">{ChartSvgRenderer.BuildTitleInnerHtml(info, "inherit", info.TitleBold, wTitlePt > 0 ? wTitlePt : 12)}</div>");
             }
+            if (legendTop)
+                renderer.RenderLegendHtml(sb, info, "#333");
+            if (legendSide)
+                sb.Append($"<div style=\"display:flex;flex-direction:{(info.LegendPos == "l" ? "row-reverse" : "row")};align-items:center;justify-content:center;gap:8px\">");
             sb.Append($"<svg width=\"{svgW}\" height=\"{chartSvgH}\" xmlns=\"http://www.w3.org/2000/svg\" style=\"background:white;\">");
             renderer.RenderChartSvgContent(sb, info, svgW, chartSvgH);
             sb.Append("</svg>");
+            if (!legendTop)
+                renderer.RenderLegendHtml(sb, info, "#333");
+            if (legendSide)
+                sb.Append("</div>");
             sb.Append("</div>");
         }
         catch (Exception ex)

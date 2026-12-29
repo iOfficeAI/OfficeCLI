@@ -760,7 +760,8 @@ public partial class PowerPointHandler
                     // the entire shape group) if any of these are missing.
                     var embPart = extChartPart.AddNewPart<EmbeddedPackagePart>(
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "rId1");
-                    var xlsxBytes = ChartExResources.BuildMinimalEmbeddedXlsx(categories, seriesData);
+                    var xlsxBytes = ChartExResources.BuildMinimalEmbeddedXlsx(
+                        ChartExBuilder.EmbeddedCategories(chartType, categories, seriesData), seriesData);
                     using (var emsr = new MemoryStream(xlsxBytes))
                         embPart.FeedData(emsr);
 

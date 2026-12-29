@@ -523,7 +523,12 @@ public partial class ExcelHandler
         if (!string.IsNullOrEmpty(info.TitleFontSize) && double.TryParse(info.TitleFontSize.Replace("pt", ""), out var tfp))
             titleFontPt = tfp;
         var titleH = string.IsNullOrEmpty(info.Title) ? 0 : (int)(titleFontPt * 1.6 + 8);
-        var chartSvgH = svgH - titleH;
+        var legendFontPt = 8.0;
+        if (!string.IsNullOrEmpty(info.LegendFontSize) && double.TryParse(info.LegendFontSize.Replace("pt", ""), out var lfp))
+            legendFontPt = lfp;
+        var legendSide = info.HasLegend && info.LegendPos is "r" or "l";
+        var legendTop = info.HasLegend && info.LegendPos == "t";
+        var chartSvgH = svgH - titleH - (info.HasLegend && !legendSide ? (int)(legendFontPt * 1.6 + 12) : 0);
         if (chartSvgH < 80) return;
 
         var cxChartDataPath = chartIdx > 0 && !string.IsNullOrEmpty(sheetName) ? $" data-path=\"/{HtmlEncode(sheetName)}/chart[{chartIdx}]\"" : "";
@@ -533,9 +538,17 @@ public partial class ExcelHandler
         if (!string.IsNullOrEmpty(info.Title))
             sb.AppendLine($"  <div style=\"text-align:center;font-size:{info.TitleFontSize};font-weight:bold;padding:6px 0;color:{titleColor}\">{ChartSvgRenderer.BuildTitleInnerHtml(info, titleColor, info.TitleBold, titleFontPt)}</div>");
 
-        sb.AppendLine($"  <svg viewBox=\"0 0 {svgW} {chartSvgH}\" style=\"width:100%;height:auto\" preserveAspectRatio=\"xMidYMin meet\">");
+        if (legendTop)
+            renderer.RenderLegendHtml(sb, info);
+        if (legendSide)
+            sb.AppendLine($"  <div style=\"display:flex;flex-direction:{(info.LegendPos == "l" ? "row-reverse" : "row")};align-items:center;gap:8px\">");
+        sb.AppendLine($"  <svg viewBox=\"0 0 {svgW} {chartSvgH}\" style=\"{(legendSide ? "flex:1;min-width:0" : "width:100%")};height:auto\" preserveAspectRatio=\"xMidYMin meet\">");
         renderer.RenderChartSvgContent(sb, info, svgW, chartSvgH);
         sb.AppendLine("  </svg>");
+        if (!legendTop)
+            renderer.RenderLegendHtml(sb, info);
+        if (legendSide)
+            sb.AppendLine("  </div>");
         sb.AppendLine("</div>");
     }
 }

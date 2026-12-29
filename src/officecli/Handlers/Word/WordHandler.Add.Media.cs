@@ -70,7 +70,8 @@ public partial class WordHandler
             // requirement on rId1 (embedded xlsx) + rId2 (style) + rId3 (colors).
             var embPart = extChartPart.AddNewPart<EmbeddedPackagePart>(
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "rId1");
-            var xlsxBytes = Core.ChartExResources.BuildMinimalEmbeddedXlsx(categories, seriesData);
+            var xlsxBytes = Core.ChartExResources.BuildMinimalEmbeddedXlsx(
+                Core.ChartExBuilder.EmbeddedCategories(chartType, categories, seriesData), seriesData);
             using (var emsr = new MemoryStream(xlsxBytes))
                 embPart.FeedData(emsr);
 

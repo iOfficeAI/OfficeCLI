@@ -280,6 +280,12 @@ internal partial class ChartSvgRenderer
         var chartSpPr = chartSpace?.Elements().FirstOrDefault(e => e.LocalName == "spPr");
         info.ChartFillColor = ExtractFillColor(chartSpPr, themeColors);
 
+        // No cx:tickLabels on the category axis = Office draws no names there.
+        info.CatTickLabelsHidden = info.ChartType == "boxwhisker"
+            && plotArea?.Elements<CX.Axis>().FirstOrDefault(a => a.GetFirstChild<CX.CategoryAxisScaling>() != null)
+                is { } boxCatAxis
+            && boxCatAxis.GetFirstChild<CX.TickLabels>() == null;
+
         // ---- Legend ----
         // Presence-based (cx omits the element entirely to hide the legend,
         // unlike c:legend which uses <c:delete val="1"/>).
@@ -287,6 +293,7 @@ internal partial class ChartSvgRenderer
         info.HasLegend = legend != null;
         if (legend != null)
         {
+            info.LegendPos = legend.Pos?.InnerText ?? "t"; // schema default
             // legendfont — cx:legend/cx:txPr/.../a:defRPr — compound
             // "size:color:fontname" knob from the builder.
             var legendTxPr = legend.Elements().FirstOrDefault(e => e.LocalName == "txPr");
@@ -766,7 +773,8 @@ internal partial class ChartSvgRenderer
             }
 
             // Series label
-            sb.AppendLine($"    <text x=\"{cxCenter:F1}\" y=\"{marginTop + plotH + 14}\" fill=\"{AxisColor}\" font-size=\"{CatFontPx}\" text-anchor=\"middle\">{HtmlEncode(info.Series[si].name)}</text>");
+            if (!info.CatTickLabelsHidden)
+                sb.AppendLine($"    <text x=\"{cxCenter:F1}\" y=\"{marginTop + plotH + 14}\" fill=\"{AxisColor}\" font-size=\"{CatFontPx}\" text-anchor=\"middle\">{HtmlEncode(info.Series[si].name)}</text>");
         }
     }
 

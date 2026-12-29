@@ -36,6 +36,9 @@ internal static partial class ChartExBuilder
         return ExtendedChartTypes.Contains(normalized);
     }
 
+    internal static bool IsBoxWhisker(string chartType)
+        => SchemaKeyNormalizer.Normalize(chartType) == "boxwhisker";
+
     /// <summary>
     /// Build a cx:chartSpace for an extended chart type.
     /// </summary>
@@ -95,15 +98,15 @@ internal static partial class ChartExBuilder
             AutoUpdate = false,
         });
 
-        // boxWhisker: native Excel structure is one cx:data per group (numDim only,
-        // no strDim) + one cx:series per group. The category axis positions each
-        // group automatically by series order. Any strDim causes Excel to stack
-        // all boxes onto the same X position.
+        // boxWhisker: one cx:data + one cx:series per group. All groups share the
+        // single category slot, so the axis can label a lone group but not
+        // several; with several, the legend carries the names.
+        bool multiGroupBox = normalized == "boxwhisker" && seriesData.Count > 1;
         var dataBlockCount = seriesData.Count;
         for (int si = 0; si < dataBlockCount; si++)
         {
             CX.Data data = normalized == "boxwhisker"
-                ? BuildBoxWhiskerGroupDataBlock((uint)si, seriesData[si].values, seriesData[si].name)
+                ? BuildBoxWhiskerGroupDataBlock((uint)si, seriesData[si].values, multiGroupBox ? null : seriesData[si].name)
                 : BuildDataBlock((uint)si, normalized, categories, seriesData[si].values, seriesIndex: si);
             chartData.AppendChild(data);
         }
@@ -300,7 +303,7 @@ internal static partial class ChartExBuilder
         // primary val(1) for bars, secondary percentage(2) for the cumulative line.
         if (normalized is "boxwhisker" or "histogram" or "pareto")
         {
-            plotArea.AppendChild(BuildCategoryAxis(id: 0, chartType: normalized, properties));
+            plotArea.AppendChild(BuildCategoryAxis(id: 0, chartType: normalized, properties, showTickLabels: !multiGroupBox));
             plotArea.AppendChild(BuildValueAxis(id: 1, properties));
 
             if (normalized == "pareto")
@@ -337,8 +340,11 @@ internal static partial class ChartExBuilder
 
         // Legend (optional, appears AFTER plotArea per cx:chart schema order).
         // BuildLegend reads legend.overlay / legendfont from properties too.
-        if (properties.TryGetValue("legend", out var legendPos) &&
-            !string.IsNullOrEmpty(legendPos) &&
+        // Several box groups can only be told apart by the legend, so it is on
+        // unless the caller says otherwise.
+        if (!properties.TryGetValue("legend", out var legendPos) && multiGroupBox)
+            legendPos = "bottom";
+        if (!string.IsNullOrEmpty(legendPos) &&
             !legendPos.Equals("none", StringComparison.OrdinalIgnoreCase) &&
             !legendPos.Equals("false", StringComparison.OrdinalIgnoreCase) &&
             !legendPos.Equals("off", StringComparison.OrdinalIgnoreCase))
@@ -644,7 +650,8 @@ internal static partial class ChartExBuilder
     // Build the category axis (X axis for histogram / boxWhisker). Schema
     // order of Axis children: catScaling → title → majorGridlines →
     // tickLabels → ... (only the ones we emit are listed).
-    private static CX.Axis BuildCategoryAxis(uint id, string chartType, Dictionary<string, string> properties)
+    private static CX.Axis BuildCategoryAxis(uint id, string chartType, Dictionary<string, string> properties,
+        bool showTickLabels = true)
     {
         var axis = new CX.Axis { Id = id };
 
@@ -685,7 +692,7 @@ internal static partial class ChartExBuilder
         // label text styling lives on the axis's own cx:txPr sibling (below),
         // NOT inside tickLabels. Nesting txPr under tickLabels produces
         // schema-invalid XML that Excel silently "repairs".
-        if (IsTruthyProp(properties, "tickLabels", defaultValue: true))
+        if (showTickLabels && IsTruthyProp(properties, "tickLabels", defaultValue: true))
             axis.AppendChild(new CX.TickLabels());
 
         // CONSISTENCY(chart-text-style): axis-level cx:txPr styles tick
@@ -849,29 +856,31 @@ internal static partial class ChartExBuilder
 
     /// <summary>
     /// Build a single cx:data block for one boxWhisker group.
-    /// Includes a strDim type="cat" with the group name repeated once per data
-    /// point so the X axis shows the group label. The strDim is per-data-block
-    /// (not shared across series), so each group stays at its own X position.
+    /// <paramref name="axisLabel"/> becomes a strDim type="cat" repeated once per
+    /// data point; it comes from column A, never from the value column, which
+    /// Excel would read as one category per value. Null leaves the strDim out.
     /// </summary>
-    private static CX.Data BuildBoxWhiskerGroupDataBlock(uint id, double[] values, string groupName)
+    private static CX.Data BuildBoxWhiskerGroupDataBlock(uint id, double[] values, string? axisLabel)
     {
         var data = new CX.Data { Id = id };
 
-        // strDim provides the X-axis label for this group.
-        // Repeat the group name once per data point (required: ptCount must equal numDim ptCount).
-        var strDim = new CX.StringDimension { Type = CX.StringDimensionType.Cat };
         // CONSISTENCY(chartex-sidecars): each cx:strDim/cx:numDim MUST start
         // with a cx:f formula referencing the embedded xlsx, otherwise
         // PowerPoint shows the chart as a blank placeholder. Each boxWhisker
         // group lives in its own column (B,C,D,...) of the embedded sheet.
         int rowEnd = values.Length + 1;
-        char colLetter = (char)('B' + id);
-        strDim.AppendChild(new CX.Formula($"Sheet1!${colLetter}$2:${colLetter}${rowEnd}"));
-        var strLvl = new CX.StringLevel { PtCount = (uint)values.Length };
-        for (int i = 0; i < values.Length; i++)
-            strLvl.AppendChild(new CX.ChartStringValue(groupName) { Index = (uint)i });
-        strDim.AppendChild(strLvl);
-        data.AppendChild(strDim);
+        var colLetter = ChartExResources.ColumnLetter((int)id + 2);
+        if (axisLabel != null)
+        {
+            var strDim = new CX.StringDimension { Type = CX.StringDimensionType.Cat };
+            strDim.AppendChild(new CX.Formula($"Sheet1!$A$2:$A${rowEnd}"));
+            // ptCount must equal the numDim ptCount.
+            var strLvl = new CX.StringLevel { PtCount = (uint)values.Length };
+            for (int i = 0; i < values.Length; i++)
+                strLvl.AppendChild(new CX.ChartStringValue(axisLabel) { Index = (uint)i });
+            strDim.AppendChild(strLvl);
+            data.AppendChild(strDim);
+        }
 
         var numDim = new CX.NumericDimension { Type = CX.NumericDimensionType.Val };
         numDim.AppendChild(new CX.Formula($"Sheet1!${colLetter}$2:${colLetter}${rowEnd}"));
@@ -883,6 +892,14 @@ internal static partial class ChartExBuilder
 
         return data;
     }
+
+    /// <summary>Column A of the embedded workbook. A lone box group is labelled
+    /// from there, so its name is repeated beside every value.</summary>
+    internal static string[]? EmbeddedCategories(
+        string chartType, string[]? categories, List<(string name, double[] values)> seriesData)
+        => seriesData.Count == 1 && IsBoxWhisker(chartType)
+            ? Enumerable.Repeat(seriesData[0].name, seriesData[0].values.Length).ToArray()
+            : categories;
 
     private static CX.Data BuildDataBlock(uint id, string chartType, string[]? categories, double[] values, int seriesIndex)
     {
