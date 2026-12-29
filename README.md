@@ -4,6 +4,8 @@
 
 **Give any AI agent full control over Word, Excel, and PowerPoint — in one line of code.**
 
+Documents as code: every element has a path, every change is an instruction.
+
 Open-source. Single binary. No Office installation. No dependencies. Works everywhere.
 
 **OfficeCLI's built-in HTML rendering engine reproduces documents with high fidelity — and that's what gives AI eyes.** It renders `.docx` / `.xlsx` / `.pptx` to HTML or PNG, closing the *render → look → fix* loop.
@@ -142,6 +144,8 @@ officecli close deck.pptx
 ```
 
 ## Why OfficeCLI?
+
+OfficeCLI treats a document as something you program. The same verbs (`add`, `set`, `get`, `remove`) work across Word, Excel, and PowerPoint. Combine instructions into a script with `batch`, or turn an existing document back into instructions with `dump`. That makes documents something you can generate, review, version, and rerun.
 
 What used to take 50 lines of Python and 3 separate libraries:
 
@@ -300,6 +304,7 @@ officecli merge q4-template.pptx q4-acme.pptx --data data.json
 officecli dump existing.docx -o blueprint.json                  # whole document
 officecli dump existing.docx /body/tbl[1] -o table.json         # any subtree
 officecli dump existing.xlsx /Sheet1 -o sheet.json              # a single worksheet
+officecli create new.docx
 officecli batch new.docx --input blueprint.json
 ```
 

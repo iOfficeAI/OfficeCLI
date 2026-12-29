@@ -4,6 +4,8 @@
 
 **让任何 AI 智能体完全掌控 Word、Excel 和 PowerPoint——只需一行代码。**
 
+文档即代码：每个元素都有路径，每次修改都是一条指令。
+
 开源免费。单一可执行文件。无需安装 Office。零依赖。全平台运行。
 
 **OfficeCLI 的内置 HTML 渲染引擎，高度还原文档原貌 —— 这正是让 AI 拥有"眼睛"的关键。** 它把 `.docx` / `.xlsx` / `.pptx` 渲染为 HTML 或 PNG，闭合"渲染 → 看 → 改"的循环。
@@ -139,6 +141,8 @@ officecli get deck.pptx '/slide[1]/shape[1]' --json
 ```
 
 ## 为什么选择 OfficeCLI？
+
+OfficeCLI 把文档当作可以编程的对象。同一套动词（`add`、`set`、`get`、`remove`）通用于 Word、Excel 和 PowerPoint。用 `batch` 把多条指令组合成脚本，用 `dump` 把现有文档还原成指令。这样，文档就可以像代码一样生成、审查、做版本管理、重复执行。
 
 以前需要 50 行 Python 和 3 个独立库：
 
@@ -297,6 +301,7 @@ officecli merge q4-template.pptx q4-acme.pptx --data data.json
 officecli dump existing.docx -o blueprint.json                  # 整个文档
 officecli dump existing.docx /body/tbl[1] -o table.json         # 任意子树
 officecli dump existing.xlsx /Sheet1 -o sheet.json              # 单个工作表
+officecli create new.docx
 officecli batch new.docx --input blueprint.json
 ```
 

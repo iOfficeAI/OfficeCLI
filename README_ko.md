@@ -4,6 +4,8 @@
 
 **모든 AI 에이전트에게 Word, Excel, PowerPoint의 완전한 제어권을 — 단 한 줄의 코드로.**
 
+Documents as code: 모든 요소에는 경로가 있고, 모든 변경은 하나의 명령입니다.
+
 오픈소스. 단일 바이너리. Office 설치 불필요. 의존성 제로. 모든 플랫폼 지원.
 
 **OfficeCLI의 내장 HTML 렌더링 엔진은 문서를 고충실도로 재현합니다 — 이것이 AI에게 "눈"을 줍니다.** `.docx` / `.xlsx` / `.pptx`를 HTML 또는 PNG로 렌더링하여 *렌더링 → 보기 → 수정* 루프를 닫습니다.
@@ -139,6 +141,8 @@ officecli get deck.pptx '/slide[1]/shape[1]' --json
 ```
 
 ## 왜 OfficeCLI인가?
+
+OfficeCLI는 문서를 프로그래밍할 수 있는 대상으로 다룹니다. 같은 동사(`add`, `set`, `get`, `remove`)를 Word, Excel, PowerPoint에서 똑같이 사용합니다. `batch`로 여러 명령을 스크립트로 묶고, `dump`로 기존 문서를 다시 명령으로 바꿀 수 있습니다. 그래서 문서도 코드처럼 생성하고, 리뷰하고, 버전을 관리하고, 다시 실행할 수 있습니다.
 
 이전에는 50줄의 Python과 3개의 라이브러리가 필요했습니다:
 
@@ -297,6 +301,7 @@ officecli merge q4-template.pptx q4-acme.pptx --data data.json
 officecli dump existing.docx -o blueprint.json                  # 전체 문서
 officecli dump existing.docx /body/tbl[1] -o table.json         # 임의의 서브트리
 officecli dump existing.xlsx /Sheet1 -o sheet.json              # 단일 워크시트
+officecli create new.docx
 officecli batch new.docx --input blueprint.json
 ```
 

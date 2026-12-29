@@ -4,6 +4,8 @@
 
 **あらゆる AI エージェントに Word、Excel、PowerPoint の完全な制御権を — たった一行のコードで。**
 
+Documents as code：すべての要素にパスがあり、すべての変更は一つの命令です。
+
 オープンソース。単一バイナリ。Office のインストール不要。依存関係ゼロ。全プラットフォーム対応。
 
 **OfficeCLI の内蔵 HTML レンダリングエンジンは、ドキュメントを高忠実度で再現 — これが AI に「目」を与えます。** `.docx` / `.xlsx` / `.pptx` を HTML または PNG にレンダリングし、"レンダリング → 見る → 修正" のループを完結させます。
@@ -139,6 +141,8 @@ officecli get deck.pptx '/slide[1]/shape[1]' --json
 ```
 
 ## なぜ OfficeCLI？
+
+OfficeCLI は、ドキュメントをプログラムできるものとして扱います。同じ動詞（`add`、`set`、`get`、`remove`）が Word、Excel、PowerPoint のすべてで使えます。`batch` で複数の命令をスクリプトにまとめ、`dump` で既存のドキュメントを命令に戻せます。だからドキュメントも、コードのように生成、レビュー、バージョン管理、再実行ができます。
 
 以前は 50行の Python と 3つのライブラリが必要でした：
 
@@ -297,6 +301,7 @@ officecli merge q4-template.pptx q4-acme.pptx --data data.json
 officecli dump existing.docx -o blueprint.json                  # ドキュメント全体
 officecli dump existing.docx /body/tbl[1] -o table.json         # 任意のサブツリー
 officecli dump existing.xlsx /Sheet1 -o sheet.json              # 単一ワークシート
+officecli create new.docx
 officecli batch new.docx --input blueprint.json
 ```
 
