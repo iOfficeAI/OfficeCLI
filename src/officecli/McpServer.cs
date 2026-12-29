@@ -319,7 +319,7 @@ public static class McpServer
                     .Select(e => e.ValueKind == JsonValueKind.String ? (e.GetString() ?? "") : e.GetRawText())
                     .ToArray();
         else if (c.ValueKind == JsonValueKind.String)
-            argv = Tokenize(c.GetString() ?? "");
+            argv = ParseStringifiedArgv(c.GetString()) ?? Tokenize(c.GetString() ?? "");
         else
             // A non-string, non-array `command` (number, bool, object, null) is a
             // client mistake — fall through to the empty-argv friendly guidance
@@ -330,6 +330,21 @@ public static class McpServer
             || argv[0].EndsWith("/officecli", StringComparison.Ordinal)))
             argv = argv[1..];
         return argv;
+    }
+
+    // Some clients flatten the array form into its JSON text ("[\"add\", …]")
+    // before sending it. No command line starts with '[', so read it back.
+    private static string[]? ParseStringifiedArgv(string? s)
+    {
+        if (s == null || !s.TrimStart().StartsWith('[')) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(s);
+            return doc.RootElement.EnumerateArray()
+                .Select(e => e.ValueKind == JsonValueKind.String ? (e.GetString() ?? "") : e.GetRawText())
+                .ToArray();
+        }
+        catch (JsonException) { return null; }
     }
 
     // Quote-aware tokenizer: splits on whitespace, honours single/double quotes
