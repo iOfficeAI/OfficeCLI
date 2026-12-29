@@ -66,6 +66,10 @@ public partial class ExcelHandler
                 ? u[seriesPrefix.Length..]
                 : u).ToList();
 
+        var categoryRange = !isSeriesPath && chartInfo.StandardPart != null
+            ? PrepareChartCategoryRange(worksheet, chartProps)
+            : null;
+
         // Chart-level position/size Set — TwoCellAnchor mutation. Skip for series
         // sub-paths (series don't have their own position). Accepts x/y/width/height
         // in the same units as OLE Set and chart Add.
@@ -90,7 +94,11 @@ public partial class ExcelHandler
 
         if (chartInfo.StandardPart != null)
         {
+            if (categoryRange is { } range)
+                chartProps.Remove(range.Key);
             var unsup = ChartHelper.SetChartProperties(chartInfo.StandardPart, chartProps);
+            if (categoryRange is { } update && !ApplyChartCategoryRange(chartInfo.StandardPart, update.Formula, update.Labels))
+                unsup.Add(update.Key);
             chartInfo.StandardPart.ChartSpace?.Save();
             return UnprefixSeries(unsup);
         }
