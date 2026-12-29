@@ -16,7 +16,10 @@ namespace OfficeCli.Handlers;
 public partial class WordHandler
 {
     public string? Remove(string path, Dictionary<string, string>? properties = null)
-        => MarkModified(() => RemoveCore(path, properties));
+    {
+        Core.RevisionPropGuard.Ensure(properties, "remove");
+        return MarkModified(() => RemoveCore(path, properties));
+    }
 
     private string? RemoveCore(string path, Dictionary<string, string>? properties)
     {
@@ -1187,7 +1190,10 @@ public partial class WordHandler
     }
 
     public string Move(string sourcePath, string? targetParentPath, InsertPosition? position, Dictionary<string, string>? properties = null)
-        => MarkModified(() => MoveCore(sourcePath, targetParentPath, position, properties));
+    {
+        Core.RevisionPropGuard.Ensure(properties, "move");
+        return MarkModified(() => MoveCore(sourcePath, targetParentPath, position, properties));
+    }
 
     private string MoveCore(string sourcePath, string? targetParentPath, InsertPosition? position, Dictionary<string, string>? properties)
     {

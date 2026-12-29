@@ -15,7 +15,10 @@ namespace OfficeCli.Handlers;
 public partial class ExcelHandler
 {
     public string? Remove(string path, Dictionary<string, string>? properties = null)
-        => MarkModified(() => RemoveCore(path, properties));
+    {
+        Core.RevisionPropGuard.Ensure(properties, "remove");
+        return MarkModified(() => RemoveCore(path, properties));
+    }
 
     private string? RemoveCore(string path, Dictionary<string, string>? properties)
     {

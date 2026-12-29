@@ -346,7 +346,7 @@ static partial class CommandBuilder
                           "For full row/col delete with metadata adjustments, target the row/col path directly."
         };
         var removePropsOpt = new Option<string[]>("--prop") {
-            Description = "Modifier property (key=value). Phase 4: --prop trackChange.author=<name> on a Word Run or Paragraph path records a w:del revision instead of physically deleting.",
+            Description = "Modifier property (key=value). --prop revision.author=<name> on a Word run, paragraph, table row or cell path records a tracked deletion instead of physically deleting.",
             AllowMultipleArgumentsPerToken = true,
         };
 
@@ -422,10 +422,10 @@ static partial class CommandBuilder
         var moveIndexOpt = new Option<int?>("--index") { Description = "Insert position (0-based) among the remaining siblings after the element is detached — moving p[1] to --index 2 in [P1,P2,P3,P4] gives [P2,P3,P1,P4]. If omitted, appends to end" };
         var moveAfterOpt = new Option<string?>("--after") { Description = "Move after the element at this path" };
         var moveBeforeOpt = new Option<string?>("--before") { Description = "Move before the element at this path" };
-        // --prop currently carries trackChange.author/date/id for the
+        // --prop currently carries revision.author/date/id for the
         // run-level move-tracking branch in WordHandler. Other handlers
         // (xlsx/pptx) accept the option for parity but ignore the values.
-        var movePropsOpt = new Option<string[]>("--prop") { Description = "Property to set on the move (e.g. --prop trackChange.author=Alice for tracked moves)", AllowMultipleArgumentsPerToken = true };
+        var movePropsOpt = new Option<string[]>("--prop") { Description = "Property to set on the move (e.g. --prop revision.author=Alice for tracked moves)", AllowMultipleArgumentsPerToken = true };
 
         var moveCommand = new Command("move", "Move an element to a new position or parent");
         moveCommand.Add(moveFileArg);
