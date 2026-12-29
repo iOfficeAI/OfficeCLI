@@ -15,12 +15,31 @@ public partial class PowerPointHandler
     // ==================== Shape Rendering ====================
 
     /// <summary>
+    /// Whether the shape's own flip and those of the groups around it add up to
+    /// a mirror image. PowerPoint never mirrors text: flipH leaves it as it is and
+    /// flipV turns it by 180 degrees. Both follow from undoing the mirroring
+    /// horizontally inside the flipped shape. <paramref name="container"/> is
+    /// where the shape sits when it was rebuilt outside the slide's tree.
+    /// </summary>
+    private static bool IsTextMirrored(Shape shape, OpenXmlElement? container = null)
+    {
+        var xfrm = shape.ShapeProperties?.Transform2D;
+        bool mirrored = (xfrm?.HorizontalFlip?.Value == true) != (xfrm?.VerticalFlip?.Value == true);
+        foreach (var group in (container ?? shape).Ancestors<GroupShape>())
+        {
+            var g = group.GroupShapeProperties?.TransformGroup;
+            mirrored ^= (g?.HorizontalFlip?.Value == true) != (g?.VerticalFlip?.Value == true);
+        }
+        return mirrored;
+    }
+
+    /// <summary>
     /// Render a shape element to HTML. When called from a group, pass overridePos
     /// with the adjusted coordinates — the original element is NEVER modified.
     /// </summary>
     private static void RenderShape(StringBuilder sb, Shape shape, OpenXmlPart part,
         Dictionary<string, string> themeColors, (long x, long y, long cx, long cy)? overridePos = null,
-        string? dataPath = null, bool suppressText = false, int? slideNumber = null)
+        string? dataPath = null, int? slideNumber = null, OpenXmlElement? container = null)
     {
         // prst="line" auto-shapes are line-segment geometry; render as SVG
         // through the connector pipeline so they don't degrade to a div with
@@ -457,6 +476,10 @@ public partial class PowerPointHandler
         long tIns = bodyPr?.TopInset?.Value ?? 45720;
         long rIns = bodyPr?.RightInset?.Value ?? 91440;
         long bIns = bodyPr?.BottomInset?.Value ?? 45720;
+        // The flip mirrors the geometry and its text rectangle, not the body's
+        // own insets, which follow the reading direction of the text.
+        var textMirrored = IsTextMirrored(shape, container);
+        if (textMirrored) (lIns, rIns) = (rIns, lIns);
 
         // For non-rectangular shapes (clip-path or border-radius), add extra inner padding
         // so text doesn't appear outside the visible shape area.
@@ -696,19 +719,9 @@ public partial class PowerPointHandler
             sb.Append($"    <div class=\"{shapeClass}\"{dataPathAttr}{textWarpAttr} style=\"{string.Join(";", styles)}\">");
         }
 
-        // Text content. `suppressText` is set by RenderInheritedShapes for layout/master
-        // content placeholders: their <p:txBody> holds edit-prompt text ("Click to add
-        // title") that belongs to the slide, not the layout. We still render the shape
-        // chrome (fill/outline/geometry) so themed placeholder backgrounds survive.
-        if (shape.TextBody != null && !suppressText)
+        // Text content.
+        if (shape.TextBody != null)
         {
-            // PowerPoint mirrors text along with the shape on flipH/flipV (e.g. flipH
-            // renders "AI" as "IA"; flipV renders text upside-down). We deliberately
-            // do NOT counter-flip — the parent shape transform applies to the inner
-            // text, matching PowerPoint's rendering. An earlier implementation
-            // counter-flipped here, but that diverged from real PowerPoint output.
-            var flipStyle = "";
-
             // Shape-level RTL column flow: <a:bodyPr rtlCol="1"/> reverses
             // the column flow for the whole text body. Mirror with CSS so
             // Arabic / Hebrew shapes lay out the same way in HTML preview
@@ -780,6 +793,15 @@ public partial class PowerPointHandler
                 }
             }
 
+            // Undo the mirroring first, then apply the text's own rotation.
+            if (textMirrored)
+            {
+                const string counter = "transform:scaleX(-1)";
+                if (vertStyle.Contains("transform:")) vertStyle = vertStyle.Replace("transform:", counter + " ");
+                else if (rotStyle != "") rotStyle = rotStyle.Replace("transform:rotate", counter + " rotate");
+                else rotStyle = counter + ";";
+            }
+
             // Horizontal block centering: <a:bodyPr anchorCtr="1"/> centers the
             // text BLOCK horizontally within the text frame, independent of each
             // paragraph's algn. PowerPoint centers short left-aligned text in a wide
@@ -820,8 +842,8 @@ public partial class PowerPointHandler
                     columnStyle += $"height:{Units.EmuToPt(contentHeightEmu):0.##}pt;";
             }
 
-            var textStyle = !string.IsNullOrEmpty(flipStyle) || !string.IsNullOrEmpty(clipPathCss) || !string.IsNullOrEmpty(rtlColStyle) || !string.IsNullOrEmpty(wrapNoneStyle) || !string.IsNullOrEmpty(vertStyle) || !string.IsNullOrEmpty(rotStyle) || !string.IsNullOrEmpty(anchorCtrStyle)
-                ? $" style=\"{flipStyle}{rtlColStyle}{vertStyle}{rotStyle}{wrapNoneStyle}{anchorCtrStyle}{(string.IsNullOrEmpty(clipPathCss) ? "" : "position:relative;")}\""
+            var textStyle = !string.IsNullOrEmpty(clipPathCss) || !string.IsNullOrEmpty(rtlColStyle) || !string.IsNullOrEmpty(wrapNoneStyle) || !string.IsNullOrEmpty(vertStyle) || !string.IsNullOrEmpty(rotStyle) || !string.IsNullOrEmpty(anchorCtrStyle)
+                ? $" style=\"{rtlColStyle}{vertStyle}{rotStyle}{wrapNoneStyle}{anchorCtrStyle}{(string.IsNullOrEmpty(clipPathCss) ? "" : "position:relative;")}\""
                 : "";
             var anchorCtrClass = anchorCtr ? " anchor-ctr" : "";
             // Vertical text (writing-mode) rotates the flex main axis to horizontal,
@@ -2393,7 +2415,7 @@ public partial class PowerPointHandler
                 {
                     var pos = CalcGroupChildPos(sp.ShapeProperties?.Transform2D, offX, offY, scaleX, scaleY);
                     if (pos.HasValue)
-                        RenderShape(sb, sp, slidePart, themeColors, pos);
+                        RenderShape(sb, sp, slidePart, themeColors, pos, container: acElement);
                     break;
                 }
                 case Picture pic:

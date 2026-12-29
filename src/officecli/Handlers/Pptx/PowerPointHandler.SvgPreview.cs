@@ -480,6 +480,9 @@ public partial class PowerPointHandler
             double tIns = EmuToPx(bodyPr?.TopInset?.Value ?? 45720);
             double rIns = EmuToPx(bodyPr?.RightInset?.Value ?? 91440);
             double bIns = EmuToPx(bodyPr?.BottomInset?.Value ?? 45720);
+            // Text is never mirrored (see IsTextMirrored in the HTML preview).
+            bool mirrored = (xfrm?.HorizontalFlip?.Value == true) != (xfrm?.VerticalFlip?.Value == true);
+            if (mirrored) (lIns, rIns) = (rIns, lIns);
             // Same preset text rectangle as the HTML preview (see PresetTextRectInsets).
             if (PresetTextRectInsets(presetGeom, w, h) is { } textRect)
             {
@@ -497,13 +500,10 @@ public partial class PowerPointHandler
                 };
             }
 
-            // PowerPoint mirrors text along with the shape on flipH/flipV. The
-            // shape-level flip transform (lines ~267-271) already applies to the
-            // inner text, so do not counter-flip here. An earlier implementation
-            // counter-flipped to keep text upright; that diverged from real
-            // PowerPoint output (e.g. flipH renders "AI" as "IA").
+            if (mirrored) sb.Append($"<g transform=\"translate({w + lIns - rIns:0.##},0) scale(-1,1)\">");
             RenderTextBodyFO(sb, shape.TextBody, themeColors, w, h,
                 lIns, tIns, rIns, bIns, valign, shape, part);
+            if (mirrored) sb.Append("</g>");
         }
 
         sb.AppendLine("</g>");
