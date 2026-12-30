@@ -42,6 +42,9 @@ public enum FormulaShiftDirection
 /// </summary>
 public static class FormulaRefShifter
 {
+    private const string SheetName = @"'(?:[^']|'')+'|(?:\[[^\[\]]+\])?[\p{L}_][\w.]*";
+    private static readonly Regex SheetQualifier = new(@"\G(?:" + SheetName + @")!", RegexOptions.Compiled);
+
     // One regex matches either a single A1 ref or a range, optionally
     // sheet-qualified. Whole-col / whole-row refs are NOT matched here —
     // they require digits in r1, which is mandatory in this pattern.
@@ -54,7 +57,7 @@ public static class FormulaRefShifter
         // '!' in the lookbehind: a ref behind a prefix this pattern does not
         // recognise belongs to that prefix, never to the formula's own sheet.
         @"(?<![\w.!])" +
-        @"(?:(?<sheet>'(?:[^']|'')+'|[\p{L}_][\w.]*)!)?" +
+        @"(?:(?<sheet>" + SheetName + @")!)?" +
         @"(?<c1>\$?[A-Z]{1,3})(?<r1>\$?\d+)" +
         @"(?::(?<c2>\$?[A-Z]{1,3})(?<r2>\$?\d+))?" +
         // (?![\w(]) — also reject when followed by '(' so that function names
@@ -89,9 +92,8 @@ public static class FormulaRefShifter
     /// <summary>
     /// Outer tokenize-skip walker shared by every <c>FormulaRefShifter</c>
     /// public entry point. Streams the formula char-by-char, copying string
-    /// literals (with the Excel <c>""</c> doubling escape) and bracket
-    /// content (structured refs like <c>Table1[Col1]</c>; cross-workbook
-    /// prefixes like <c>[Book2]Sheet1!A1</c>) verbatim. Hands every other
+    /// literals (with the Excel <c>""</c> doubling escape) and structured
+    /// references like <c>Table1[Col1]</c> verbatim. Hands every other
     /// contiguous chunk to <paramref name="chunkProcessor"/>, which runs
     /// the per-match cell-ref rewrite for that semantic (shift / renumber /
     /// copy-delta) and returns the rewritten chunk.
@@ -99,10 +101,19 @@ public static class FormulaRefShifter
     private static string WalkFormulaTokens(string formula, Func<string, string> chunkProcessor)
     {
         var sb = new StringBuilder(formula.Length);
-        int i = 0;
+        int i = 0, start = 0;
         while (i < formula.Length)
         {
             char ch = formula[i];
+            // Splitting at [1] would turn [1]Sheet1!A1 into a reference to the
+            // local Sheet1. Keep the qualifier intact, including quoted paths.
+            if (ch is '[' or '\'' && SheetQualifier.Match(formula, i) is { Success: true } sheet)
+            {
+                i += sheet.Length;
+                continue;
+            }
+            if (ch != '"' && ch != '[') { i++; continue; }
+            if (i > start) sb.Append(chunkProcessor(formula[start..i]));
             if (ch == '"')
             {
                 sb.Append(ch); i++;
@@ -118,7 +129,7 @@ public static class FormulaRefShifter
                     i++;
                 }
             }
-            else if (ch == '[')
+            else
             {
                 int depth = 0;
                 while (i < formula.Length)
@@ -130,13 +141,9 @@ public static class FormulaRefShifter
                     i++;
                 }
             }
-            else
-            {
-                int start = i;
-                while (i < formula.Length && formula[i] != '"' && formula[i] != '[') i++;
-                sb.Append(chunkProcessor(formula.AsSpan(start, i - start).ToString()));
-            }
+            start = i;
         }
+        if (i > start) sb.Append(chunkProcessor(formula[start..i]));
         return sb.ToString();
     }
 
@@ -392,7 +399,7 @@ public static class FormulaRefShifter
     {
         var name = oldRef.TrimEnd('!');
         if (name.Length > 1 && name[0] == '\'' && name[^1] == '\'') name = name[1..^1].Replace("''", "'");
-        var pattern = $@"(?<![\w.'])(?:'{Regex.Escape(name.Replace("'", "''"))}'|{Regex.Escape(name)})!";
+        var pattern = $@"(?<![\w.'\]])(?:'{Regex.Escape(name.Replace("'", "''"))}'|{Regex.Escape(name)})!";
         return Regex.Replace(text, pattern, _ => newRef, RegexOptions.IgnoreCase);
     }
 
