@@ -125,17 +125,14 @@ public partial class ExcelHandler
                     // to String storage. Skip when the user is overriding the
                     // numberformat in this same call (styleProps captures that
                     // path via IsTextNumberFormat already).
-                    bool existingIsTextFmt = false;
-                    if (!properties.ContainsKey("numberformat")
-                        && !properties.ContainsKey("numfmt")
-                        && !properties.ContainsKey("format")
-                        && !properties.ContainsKey("type"))
-                    {
-                        var (existingNumFmtId, existingFmtCode) = ExcelDataFormatter.GetCellFormat(cell, _doc.WorkbookPart);
-                        if (existingNumFmtId == 49
-                            || (existingFmtCode != null && existingFmtCode.Trim() == "@"))
-                            existingIsTextFmt = true;
-                    }
+                    bool hasFormat = properties.ContainsKey("numberformat")
+                        || properties.ContainsKey("numfmt")
+                        || properties.ContainsKey("format");
+                    var (existingNumFmtId, existingFmtCode) = hasFormat
+                        ? default
+                        : ExcelDataFormatter.GetCellFormat(cell, _doc.WorkbookPart);
+                    bool existingIsTextFmt = !properties.ContainsKey("type")
+                        && (existingNumFmtId == 49 || existingFmtCode?.Trim() == "@");
                     // R28-B4 — leading apostrophe is Excel's "force text" idiom.
                     // Strip the apostrophe from the stored value and stamp
                     // quotePrefix=1 on the cell xf so Excel renders the value
@@ -261,7 +258,7 @@ public partial class ExcelHandler
                                     $"(serial epoch is 1899-12-30). Use type=string to keep the literal text.");
                             cell.CellValue = new CellValue(ExcelDataFormatter.ToExcelSerial(dt, IsWorkbookDate1904()).ToString(System.Globalization.CultureInfo.InvariantCulture));
                             cell.DataType = null;
-                            if (!properties.ContainsKey("numberformat") && !properties.ContainsKey("numfmt") && !properties.ContainsKey("format"))
+                            if (!hasFormat && !ExcelDataFormatter.IsDateFormat(existingNumFmtId, existingFmtCode))
                                 styleProps["numberformat"] = "yyyy-mm-dd";
                         }
                         // Auto-detect strings that look like numbers but should be text
