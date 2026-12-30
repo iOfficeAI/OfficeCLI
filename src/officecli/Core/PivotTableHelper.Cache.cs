@@ -1024,9 +1024,15 @@ internal static partial class PivotTableHelper
     /// to the new cache cannot leak back to the original.
     /// </summary>
     internal static PivotTableCacheDefinitionPart CloneCachePartForCoW(
-        WorkbookPart workbookPart, PivotTableCacheDefinitionPart original)
+        WorkbookPart workbookPart, PivotTablePart pivotPart, PivotTableCacheDefinitionPart original)
     {
-        var clone = workbookPart.AddNewPart<PivotTableCacheDefinitionPart>();
+        // Add the clone under the pivot part so the SDK's default target
+        // path "../pivotCache" resolves to xl/pivotCache/ (see AddPivotTable).
+        // The caller must detach `original` from pivotPart first — a
+        // PivotTablePart allows only one cache definition child.
+        var clone = pivotPart.AddNewPart<PivotTableCacheDefinitionPart>();
+        // Workbook-level relationship that <pivotCache r:id="..."/> points at.
+        workbookPart.AddPart(clone);
         // Copy the cache definition XML stream wholesale.
         using (var src = original.GetStream(FileMode.Open, FileAccess.Read))
         using (var dst = clone.GetStream(FileMode.Create, FileAccess.Write))
