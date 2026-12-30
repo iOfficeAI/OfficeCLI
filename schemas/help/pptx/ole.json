@@ -44,6 +44,24 @@
       ],
       "readback": "length in cm (e.g. \"2cm\")",
       "enforcement": "report"
+    },
+    "previewImage": {
+      "type": "string",
+      "add": false,
+      "set": false,
+      "get": true,
+      "description": "the preview thumbnail the host draws for this object, as a self-contained data URI (data:<contentType>;base64,...), read from the blip on the p:pic inside p:oleObj. Absent when the object carries no preview. Metafile (EMF/WMF) and TIFF previews are returned as stored rather than converted — no cross-platform rasterizer is available — so previewContentType says which format it is.",
+      "readback": "data URI string",
+      "enforcement": "report"
+    },
+    "previewContentType": {
+      "type": "string",
+      "add": false,
+      "set": false,
+      "get": true,
+      "description": "MIME type of the preview thumbnail reported by previewImage.",
+      "readback": "MIME type string",
+      "enforcement": "report"
     }
   }
 }
