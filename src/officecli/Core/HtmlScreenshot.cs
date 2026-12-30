@@ -13,7 +13,7 @@ namespace OfficeCli.Core;
 /// </summary>
 internal static class HtmlScreenshot
 {
-    public sealed record Result(bool Ok, string Backend, string? Error);
+    public sealed record Result(bool Ok, string Backend, string? Error, bool LaunchFailed = false);
 
     public sealed record PaginationResult(int TotalPages, Dictionary<string, int> AnchorPageMap);
 
@@ -156,15 +156,22 @@ internal static class HtmlScreenshot
         // Cap to <= 1920px to stay within multi-image LLM limits.
         var (w, h) = CapDim(width, height, 1920);
 
+        // A backend runner returns (false, null) when its binary was not found
+        // and (false, err) when the binary was found but the run failed. The two
+        // are different problems: the caller must not tell a user to install a
+        // browser that is already installed (issue #678).
         string? lastError = null;
+        string? failedBackend = null;
         foreach (var (name, runner) in Backends())
         {
             var (ok, err) = runner(url, outPath, w, h);
             if (ok && File.Exists(outPath) && new FileInfo(outPath).Length > 0)
                 return new Result(true, name, null);
-            if (err != null) lastError = $"{name}: {err}";
+            if (err != null) { lastError = $"{name}: {err}"; failedBackend = name; }
         }
-        return new Result(false, "", lastError ?? "no headless backend available");
+        return failedBackend != null
+            ? new Result(false, failedBackend, lastError, LaunchFailed: true)
+            : new Result(false, "", "no headless backend available");
     }
 
     /// <summary>
@@ -677,7 +684,11 @@ internal static class HtmlScreenshot
             if (p.ExitCode != 0)
             {
                 var stderr = p.StandardError.ReadToEnd();
-                var lastLine = stderr.Trim().Split('\n').LastOrDefault() ?? $"exit {p.ExitCode}";
+                var lastLine = stderr.Trim().Split('\n').LastOrDefault();
+                // A backend that exits non-zero without writing stderr still
+                // has a reason to report; fall back to the exit code so the
+                // launch-failure message is never left with an empty detail.
+                if (string.IsNullOrWhiteSpace(lastLine)) lastLine = $"exited with code {p.ExitCode}";
                 return (false, lastLine);
             }
             return (true, null);
