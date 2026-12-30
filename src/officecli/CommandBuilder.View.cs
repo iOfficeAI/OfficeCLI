@@ -23,6 +23,7 @@ static partial class CommandBuilder
         var pageOpt = new Option<string?>("--page") { Description = "Page filter (e.g. 1, 2-5, 1,3,5). html mode: default=all. screenshot mode: default=1 (use --page 1-N to capture more, or --grid N for a whole-doc thumbnail contact sheet)." };
         var browserOpt = new Option<bool>("--browser") { Description = "Open output in browser (html / svg modes)" };
         var outOpt = new Option<string?>("--out", "-o") { Description = "Output file path (html, screenshot, pdf modes; defaults to stdout for html, a temp file for screenshot)" };
+        var cssOpt = new Option<string?>("--css") { Description = "Path to a stylesheet appended after the preview's own CSS (html / screenshot modes), so its rules win at equal specificity. Screenshot mode then paints the HTML preview; --render native is refused with it." };
         var clipOpt = new Option<string?>("--range") { Description = "Restrict output to a region. Screenshot mode: an xlsx cell range ('Sheet1!A1:C3' or '/Sheet1/A1:C3') or any element data-path ('/slide[1]/shape[@id=N]', '/body/table[1]'); the PNG is cropped to the target's bounding box. Text mode (xlsx only): a cell range or single cell — emits just those rows/cells, saving context on large sheets. Not the character-offset `range=` prop of `set` (that one formats a text span like 3:7)." };
         var screenshotWidthOpt = new Option<int>("--screenshot-width") { Description = "Screenshot viewport width (default 1600)", DefaultValueFactory = _ => 1600 };
         var screenshotHeightOpt = new Option<int>("--screenshot-height") { Description = "Screenshot viewport height (default 1200)", DefaultValueFactory = _ => 1200 };
@@ -46,6 +47,7 @@ static partial class CommandBuilder
         viewCommand.Add(pageOpt);
         viewCommand.Add(browserOpt);
         viewCommand.Add(outOpt);
+        viewCommand.Add(cssOpt);
         viewCommand.Add(clipOpt);
         viewCommand.Add(screenshotWidthOpt);
         viewCommand.Add(screenshotHeightOpt);
@@ -68,6 +70,8 @@ static partial class CommandBuilder
             var browser = result.GetValue(browserOpt);
             var outArg = result.GetValue(outOpt);
             var clipArg = result.GetValue(clipOpt);
+            // An option given with no value means the same thing as not given.
+            var cssPath = string.IsNullOrEmpty(result.GetValue(cssOpt)) ? null : result.GetValue(cssOpt);
             var screenshotWidth = result.GetValue(screenshotWidthOpt);
             var screenshotHeight = result.GetValue(screenshotHeightOpt);
             // --grid has three states: absent → off (0), present with no value
@@ -80,6 +84,13 @@ static partial class CommandBuilder
             if (renderMode is not ("auto" or "native" or "html"))
                 throw new OfficeCli.Core.CliException($"Invalid --render value: {renderMode}. Valid: auto, native, html") { Code = "invalid_render", ValidValues = ["auto", "native", "html"] };
             var withPages = result.GetValue(withPagesOpt);
+            // --css restyles the rendered page, so a mode that produces no page
+            // has nothing for it to apply to. Refusing beats a caller wondering
+            // why their rules did nothing. The check lives here rather than in
+            // RunView because `pdf` returns before ever reaching RunView.
+            if (cssPath != null && mode.ToLowerInvariant() is not ("html" or "h" or "screenshot" or "p"))
+                throw new OfficeCli.Core.CliException($"--css applies to the html and screenshot modes; '{mode}' renders no page for it to restyle.")
+                { Code = "invalid_value", Suggestion = "Use `view <file> html --css <file>`, or `view <file> screenshot --css <file>`." };
 
             // pdf mode runs entirely through an exporter plugin (no handler
             // open, no resident hop — the plugin gets a snapshot of the
@@ -129,6 +140,7 @@ static partial class CommandBuilder
                 // Absolute: the resident resolves relative paths against ITS
                 // working directory, not the caller's.
                 if (outArg != null) req.Args["out"] = Path.GetFullPath(outArg);
+                if (cssPath != null) req.Args["css"] = Path.GetFullPath(cssPath);
                 if (clipArg != null) req.Args["range"] = clipArg;
                 req.Args["screenshot-width"] = screenshotWidth.ToString();
                 req.Args["screenshot-height"] = screenshotHeight.ToString();
@@ -139,7 +151,8 @@ static partial class CommandBuilder
 
             using var handler = DocumentHandlerFactory.Open(file.FullName);
             return RunView(handler, file.FullName, new ViewArgs(mode, start, end, maxLines, issueType, limit, colsStr,
-                pageFilter, browser, outArg, clipArg, screenshotWidth, screenshotHeight, gridCols, renderMode, withPages, json), null);
+                pageFilter, browser, outArg, clipArg, screenshotWidth, screenshotHeight, gridCols, renderMode, withPages, json,
+                cssPath), null);
         }, json); });
 
         return viewCommand;
