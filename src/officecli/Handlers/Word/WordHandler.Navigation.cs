@@ -6855,16 +6855,16 @@ public partial class WordHandler
         var just = firstPara?.ParagraphProperties?.Justification?.Val;
         if (just != null)
             node.Format["align"] = just.InnerText;
-        // Direction: <w:bidi/> on the first cell paragraph maps to canonical
-        // direction=rtl. Mirrors paragraph readback canonical key. R20-bt-2:
-        // also surface direction=rtl when the enclosing table carries
-        // <w:bidiVisual/> on tblPr — cells inherit table-level visual RTL
-        // even without their own pPr.bidi.
-        if (firstPara?.ParagraphProperties?.BiDi != null)
-            node.Format["direction"] = "rtl";
+        // An explicit paragraph direction takes precedence over the table fallback, including an explicit false value.
+        if (firstPara?.ParagraphProperties?.BiDi is { } paragraphBidi)
+        {
+            node.Format["direction"] = IsToggleOn(paragraphBidi) ? "rtl" : "ltr";
+        }
         else if (cell.Ancestors<Table>().FirstOrDefault()
-                     ?.GetFirstChild<TableProperties>()?.GetFirstChild<BiDiVisual>() != null)
-            node.Format["direction"] = "rtl";
+                     ?.GetFirstChild<TableProperties>()?.GetFirstChild<BiDiVisual>() is { } tableBidi)
+        {
+            node.Format["direction"] = IsToggleOn(tableBidi) ? "rtl" : "ltr";
+        }
         // Run-level formatting from first run (mirrors PPTX table cell behavior)
         var firstRun = cell.Descendants<Run>().FirstOrDefault();
         if (firstRun?.RunProperties != null)
