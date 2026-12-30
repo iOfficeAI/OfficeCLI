@@ -204,7 +204,7 @@ internal static class ExcelDataFormatter
         return (numFmtId, formatCode);
     }
 
-    private static bool IsDateFormat(uint numFmtId, string? formatCode)
+    internal static bool IsDateFormat(uint numFmtId, string? formatCode)
     {
         if (BuiltInDateFormatIds.Contains(numFmtId)) return true;
         if (formatCode == null) return false;
