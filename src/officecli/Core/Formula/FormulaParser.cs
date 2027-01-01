@@ -1274,13 +1274,14 @@ internal static class FormulaParser
             text = text[leadingWs..];
             if (text.Length == 1)
                 return MakeMathRun(text);
-            // For multi-char text in a subscript/superscript arg without braces, take only first char
-            // Put the rest back as a new text token
-            if (text.Length > 1)
+            // Take one Unicode text element, not one UTF-16 code unit. This
+            // keeps surrogate pairs and combining marks together.
+            int firstLength = System.Globalization.StringInfo.GetNextTextElementLength(text);
+            if (text.Length > firstLength)
             {
-                tokens.Insert(pos, new Token(TokenType.Text, text[1..]));
+                tokens.Insert(pos, new Token(TokenType.Text, text[firstLength..]));
             }
-            return MakeMathRun(text[..1]);
+            return MakeMathRun(text[..firstLength]);
         }
 
         pos++;
